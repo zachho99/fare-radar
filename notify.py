@@ -85,6 +85,9 @@ def recent_curated(dry):
 def main():
     dry = "--dry-run" in sys.argv
     cfg = load("config.json", {})
+    if cfg.get("email", True) is False and not dry:
+        print("Email alerts are turned off (\"email\": false in config.json).")
+        return 0
     new = load("data/new_deals.json", {})
     deals = [] if (new.get("first_run") and not dry) else [r for r in new.get("deals", []) if worth_sending(r, cfg)]
     curated = recent_curated(dry)

@@ -11,7 +11,7 @@ page on GitHub Pages.
 
 - `fetch_deals.py` gets fares and finds deals. Writes `deals.json` and `data/`.
 - `notify.py` emails new deals. `python3 notify.py --dry-run` prints the email instead.
-- `config.json` sets what gets emailed: minimum savings, deal types, and watched places
+- `config.json` sets what gets emailed (set `"email": true` to turn email alerts back on): minimum savings, deal types, and watched places
   (`dest` is a city code such as `TYO`, `SEL`, `LON`; `max_usd` is your target price in USD).
 - `index.html` is the page. It reads `deals.json`.
 - `.github/workflows/fare-check.yml` is the schedule.
