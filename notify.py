@@ -52,6 +52,20 @@ def gflights(r):
     return "https://www.google.com/travel/flights?q=" + urllib.parse.quote(q)
 
 
+def verify_line(r):
+    """One sentence about the Google Flights double-check, or '' if the deal was not checked."""
+    v = r.get("verify")
+    if not v:
+        return ""
+    level = f" Google calls this price {v['level']}." if v.get("level") in ("low", "typical", "high") else ""
+    if v["status"] == "confirmed":
+        return f"Google Flights check: US${v['google_price']} today, so the fare looks real.{level}"
+    if v["status"] == "higher":
+        return (f"Google Flights check: shows US${v['google_price']} now, above the US${r['price']} we found. "
+                f"The cheap fare may be gone.{level}")
+    return "Google Flights check: no flights found for these dates. The fare may be gone."
+
+
 def worth_sending(r, cfg):
     if r.get("watch_hit"):
         return True
@@ -98,7 +112,8 @@ def main():
         usual = f"{r['pct']}% under the usual US${r['typical']:.0f}" if r.get("typical") and r["pct"] > 0 else "under your watchlist price"
         line = (f"{r['origin']} to {r['city']}, {r['country']}: US${r['price']}{local_price(r)} round trip, "
                 f"{usual}. {r['depart']} to {r['ret']}, {stops}. {kind}.")
-        text += [line, gflights(r), ""]
+        extra = verify_line(r)
+        text += [line] + ([extra] if extra else []) + [gflights(r), ""]
         rows.append(
             f"<tr><td style='padding:10px 0;border-top:1px solid #dde3ea'>"
             f"<b>{html.escape(r['origin'])} to {html.escape(r['city'])}</b> "
@@ -106,7 +121,8 @@ def main():
             f"<span style='font-size:20px;font-weight:700'>US${r['price']}</span>{html.escape(local_price(r))} "
             f"<span style='color:#0b7468;font-weight:700'>{html.escape(usual)}</span><br>"
             f"{html.escape(r['depart'])} to {html.escape(r['ret'])}, {stops} &middot; {kind}<br>"
-            f"<a href='{html.escape(gflights(r))}'>Check on Google Flights</a></td></tr>")
+            + (f"<span style='color:#56657a'>{html.escape(extra)}</span><br>" if extra else "")
+            + f"<a href='{html.escape(gflights(r))}'>Check on Google Flights</a></td></tr>")
 
     crows = []
     if curated:

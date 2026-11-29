@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ["index.html", "manifest.json", "sw.js", "icons/**", "fetch_deals.py", "fetch_feeds.py", "notify.py", "config.json", ".github/workflows/fare-check.yml"]
+    paths: ["index.html", "manifest.json", "sw.js", "icons/**", "fetch_deals.py", "fetch_feeds.py", "verify_deals.py", "notify.py", "config.json", ".github/workflows/fare-check.yml"]
 
 permissions:
   contents: write
@@ -33,6 +33,12 @@ jobs:
       - name: Fetch curated deal posts
         continue-on-error: true
         run: python3 fetch_feeds.py
+
+      - name: Double-check new deals on Google Flights
+        continue-on-error: true
+        env:
+          SERPAPI_KEY: ${{ secrets.SERPAPI_KEY }}
+        run: python3 verify_deals.py
 
       - name: Email new deals
         env:

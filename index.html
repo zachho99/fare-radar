@@ -269,6 +269,7 @@ table.deals{width:100%;border-collapse:collapse;font-size:14px}
 .feedstatus span{display:inline-flex;align-items:center;gap:6px}
 .post-title{font-weight:600;color:var(--ink);text-decoration:none}
 .post-title:hover{text-decoration:underline}
+.chk{display:inline-block;margin-left:6px;font-size:12px;font-weight:700;cursor:help;vertical-align:middle}
 .mini-link{display:inline-block;font-size:12.5px;font-weight:600;color:var(--ink);text-decoration:none;border:1px solid var(--line);border-radius:6px;padding:2px 8px;margin-right:4px;background:var(--surface);white-space:nowrap}
 .mini-link:hover{border-color:var(--ink)}
 .c-links{white-space:nowrap}
@@ -573,6 +574,20 @@ function card(r){
 }
 function emptyBox(title, text){ return '<div class="empty"><b>' + title + '</b>' + text + '</div>'; }
 
+function verifyBadge(r){
+  var v = r.verify; if (!v) return "";
+  var t = v.status === "confirmed" ? ["\u2713", "Confirmed on Google Flights", "t-std"] :
+          v.status === "higher" ? ["\u25B2", "Google Flights shows a higher price", "t-flash"] :
+          ["?", "Google Flights returned no flights", "t-error"];
+  return '<span class="chk ' + t[2] + '" title="' + t[1] + ', ' + ago(v.checked_at) + '">' + t[0] + '</span>';
+}
+function verifyFact(r, cur){
+  var v = r.verify; if (!v) return "";
+  var txt = v.status === "confirmed" ? money(v.google_price, cur) + ", confirmed" :
+            v.status === "higher" ? money(v.google_price, cur) + " now, higher" : "No flights found";
+  if (v.level) txt += " \u00B7 Google: " + v.level;
+  return '<div><dt class="label">Google Flights check</dt><dd>' + esc(txt) + ' <span class="note">(' + ago(v.checked_at) + ')</span></dd></div>';
+}
 function row(r){
   var cur = curFor(r), t = typeOf(r), watched = watchesDest(r.dest);
   var dates = shortDate(r.depart) + ' to ' + shortDate(r.ret);
@@ -580,7 +595,7 @@ function row(r){
   return '<tr class="row" tabindex="0" data-open="' + esc(r.id) + '" aria-label="' + esc(label) + '">' +
     '<td class="c-star"><button type="button" class="star-btn" data-watch="' + esc(r.dest) + '" aria-pressed="' + watched + '" aria-label="' + (watched ? "Remove " : "Add ") + esc(r.city) + (watched ? " from" : " to") + ' watchlist" title="' + (watched ? "On your watchlist" : "Watch this destination") + '">' + STAR + '</button></td>' +
     '<td class="c-dest"><span class="d-city">' + esc(r.city) + '</span><span class="d-sub"><span class="mono">' + r.origin + ' → ' + esc(r.dest) + '</span><span class="d-country"> · ' + esc(r.country) + '</span><span class="show-m d-dates">' + dates + '</span></span></td>' +
-    '<td class="c-price num">' + money(r.price, cur) + '</td>' +
+    '<td class="c-price num">' + money(r.price, cur) + verifyBadge(r) + '</td>' +
     '<td class="c-usual num hide-m">' + (r.typical ? money(r.typical, cur) : '–') + '</td>' +
     '<td class="c-off num"><span class="offpill ' + t.cls + '" title="' + esc(t.label) + '">' + (r.pct > 0 ? '−' + r.pct + '%' : '–') + '</span></td>' +
     '<td class="c-dates hide-m">' + dates + '<small>' + nights(r.depart, r.ret) + ' nights</small></td>' +
@@ -839,7 +854,7 @@ function openRoute(id){
         '<div><dt class="label">Cabin</dt><dd>Economy</dd></div>' +
         '<div><dt class="label">Found on</dt><dd>' + esc(r.gate || "Aviasales") + '</dd></div>' +
         '<div><dt class="label">Found</dt><dd>' + ago(r.found) + '</dd></div>' +
-        '<div><dt class="label">Lowest we have seen</dt><dd>' + money(r.low90, cur) + '</dd></div>' +
+        '<div><dt class="label">Lowest we have seen</dt><dd>' + money(r.low90, cur) + '</dd></div>' + verifyFact(r, cur) +
       '</dl>' +
       '<div><div class="label" style="margin-bottom:8px">Cheapest dates found</div><div class="trips">' + r.options.map(function(o){
         return '<div class="trip"><span class="opt-price">' + money(o.price, cur) + '</span><span class="d">' + longDate(o.depart) + ' to ' + longDate(o.ret) +

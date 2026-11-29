@@ -24,6 +24,7 @@ page on GitHub Pages.
 | `GMAIL_USER` | Gmail address that sends the alerts |
 | `GMAIL_APP_PASSWORD` | Gmail app password for that address |
 | `ALERT_TO` | Where alerts go (optional, defaults to `GMAIL_USER`) |
+| `SERPAPI_KEY` | SerpApi key for the Google Flights check (optional) |
 
 ## One-way pairs
 
@@ -41,6 +42,14 @@ alert email (never older than 36 hours). Some sites block automated visits, so `
 records whether each feed loaded, and the Deal sites tab shows it. Secret Flying and Reddit
 were tried and block automated visits from GitHub, so they are not used. To add a feed, add it
 to `FEEDS` in `fetch_feeds.py`.
+
+## Google Flights double-check (optional)
+
+`verify_deals.py` asks Google Flights (through SerpApi) whether a deal's price is still there
+before it is emailed. It adds a check mark to confirmed deals on the page and a sentence to the
+email. It needs a free SerpApi key saved as the repository secret `SERPAPI_KEY`. The free plan
+allows 250 searches a month, so it checks at most 3 deals per run and 240 per month, reuses a
+result for 3 days, and does nothing on the first run. Without the key it is skipped.
 
 ## How deals are judged
 
