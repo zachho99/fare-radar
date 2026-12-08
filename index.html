@@ -270,6 +270,7 @@ table.deals{width:100%;border-collapse:collapse;font-size:14px}
 .post-title{font-weight:600;color:var(--ink);text-decoration:none}
 .post-title:hover{text-decoration:underline}
 .chk{display:inline-block;margin-left:6px;font-size:12px;font-weight:700;cursor:help;vertical-align:middle}
+.gmark{display:inline-block;margin-left:5px;padding:1px 4px;border-radius:4px;background:var(--surface-2);border:1px solid var(--line);font-size:10px;font-weight:700;letter-spacing:.04em;color:var(--muted);cursor:help;vertical-align:middle}
 .mini-link{display:inline-block;font-size:12.5px;font-weight:600;color:var(--ink);text-decoration:none;border:1px solid var(--line);border-radius:6px;padding:2px 8px;margin-right:4px;background:var(--surface);white-space:nowrap}
 .mini-link:hover{border-color:var(--ink)}
 .c-links{white-space:nowrap}
@@ -340,7 +341,7 @@ table.deals{width:100%;border-collapse:collapse;font-size:14px}
     <div class="view-head">
       <div>
         <h1>Cheap flights from home</h1>
-        <p>Round trips from your home airports priced well below what that route usually costs.</p>
+        <p>Round trips from your home airports priced well below what that route usually costs. A <span class="gmark">G</span> means the usual price came from Google Flights rather than from a median of cached fares.</p>
       </div>
     </div>
     <div class="board" id="board"></div>
@@ -568,7 +569,7 @@ function card(r){
       '<h3>' + esc(r.city) + '<span class="country">' + esc(r.country) + '</span></h3>' +
       '<p class="meta">Economy · ' + stopsLabel(r.stops) + (r.gate ? ' · found on ' + esc(r.gate) : '') + '</p>' +
       '<div class="price-row"><span class="price">' + money(r.price, cur) + '</span>' + (r.pct > 0 ? '<span class="pct">−' + r.pct + '%</span>' : '') + '</div>' +
-      '<div class="usual">' + (r.typical ? 'Usually <span class="was">' + money(r.typical, cur) + '</span>' : 'Too few fares to compare yet') + '</div>' +
+      '<div class="usual">' + (r.typical ? 'Usually <span class="was">' + money(r.typical, cur) + '</span>' + basisMark(r) : 'Too few fares to compare yet') + '</div>' +
       '<div class="foot"><span>' + shortDate(r.depart) + ' to ' + shortDate(r.ret) + '</span><span>Found ' + ago(r.found) + '</span></div>' +
     '</div></article>';
 }
@@ -580,6 +581,27 @@ function verifyBadge(r){
           v.status === "higher" ? ["\u25B2", "Google Flights shows a higher price", "t-flash"] :
           ["?", "Google Flights returned no flights", "t-error"];
   return '<span class="chk ' + t[2] + '" title="' + t[1] + ', ' + ago(v.checked_at) + '">' + t[0] + '</span>';
+}
+function basisMark(r){
+  if (r.basis !== "google") return "";
+  var g = r.gbase || {}, rng = g.typical;
+  return '<span class="gmark" title="Usual price from Google Flights' +
+    (rng ? ', which calls ' + money(rng[0], "USD") + ' to ' + money(rng[1], "USD") + ' normal for this route' : '') +
+    '">G</span>';
+}
+function basisNote(r){
+  if (r.basis === "google"){
+    var rng = (r.gbase || {}).typical;
+    return 'The usual price comes from Google Flights, which calls ' +
+      (rng ? money(rng[0], "USD") + ' to ' + money(rng[1], "USD") : 'a range around this') +
+      ' normal for this route. A fare only counts as a deal here if it beats the bottom of that range.';
+  }
+  if (r.basis === "cache")
+    return 'The usual price is the median of ' + r.n + ' fares travelers found for this route over the coming year. ' +
+      (r.n >= 16 ? 'That is enough fares to trust.' :
+       r.n >= 8 ? 'Enough to call a deal, but not enough to call an error fare.' :
+       'Too few to call a deal, so this route is shown for reference only.');
+  return 'Only ' + r.n + ' fare' + (r.n === 1 ? ' has' : 's have') + ' been found on this route so far, too few to say what is normal.';
 }
 function verifyFact(r, cur){
   var v = r.verify; if (!v) return "";
@@ -596,7 +618,7 @@ function row(r){
     '<td class="c-star"><button type="button" class="star-btn" data-watch="' + esc(r.dest) + '" aria-pressed="' + watched + '" aria-label="' + (watched ? "Remove " : "Add ") + esc(r.city) + (watched ? " from" : " to") + ' watchlist" title="' + (watched ? "On your watchlist" : "Watch this destination") + '">' + STAR + '</button></td>' +
     '<td class="c-dest"><span class="d-city">' + esc(r.city) + '</span><span class="d-sub"><span class="mono">' + r.origin + ' → ' + esc(r.dest) + '</span><span class="d-country"> · ' + esc(r.country) + '</span><span class="show-m d-dates">' + dates + '</span></span></td>' +
     '<td class="c-price num">' + money(r.price, cur) + verifyBadge(r) + '</td>' +
-    '<td class="c-usual num hide-m">' + (r.typical ? money(r.typical, cur) : '–') + '</td>' +
+    '<td class="c-usual num hide-m">' + (r.typical ? money(r.typical, cur) + basisMark(r) : '–') + '</td>' +
     '<td class="c-off num"><span class="offpill ' + t.cls + '" title="' + esc(t.label) + '">' + (r.pct > 0 ? '−' + r.pct + '%' : '–') + '</span></td>' +
     '<td class="c-dates hide-m">' + dates + '<small>' + nights(r.depart, r.ret) + ' nights</small></td>' +
     '<td class="c-stops hide-s">' + stopsLabel(r.stops) + '</td>' +
@@ -845,9 +867,9 @@ function openRoute(id){
     '<div class="sbody">' +
       '<div class="s-title"><h2 id="s-city">' + esc(HOME_NAMES[r.origin]) + ' to ' + esc(r.city) + '</h2><span class="badge soft ' + t.cls + '">' + t.label + '</span></div>' +
       '<div class="s-price"><span class="price">' + money(r.price, cur) + '</span>' +
-        (r.typical ? '<span class="was">' + money(r.typical, cur) + ' usually</span>' : '') +
+        (r.typical ? '<span class="was">' + money(r.typical, cur) + ' usually</span>' + basisMark(r) : '') +
         (r.pct > 0 ? '<span class="pct" style="margin-left:0">Save ' + money(r.typical - r.price, cur) + ' (' + r.pct + '%)</span>' : '') + '</div>' +
-      '<p class="note">' + (r.typical ? 'The usual price is the median of ' + r.n + ' fares travelers found for this route over the coming year.' : 'Only ' + r.n + ' fare' + (r.n === 1 ? ' has' : 's have') + ' been found on this route so far, too few to say what is normal.') + '</p>' +
+      '<p class="note">' + basisNote(r) + '</p>' +
       '<dl class="facts">' +
         '<div><dt class="label">Dates</dt><dd>' + shortDate(r.depart) + ' to ' + shortDate(r.ret) + '</dd></div>' +
         '<div><dt class="label">Stops</dt><dd>' + stopsLabel(r.stops) + '</dd></div>' +

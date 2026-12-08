@@ -30,19 +30,54 @@ OUT = os.path.join(ROOT, "feeds.json")
 
 # Secret Flying and Reddit were tried and both refuse automated visits from GitHub's servers,
 # so they are left out. Add a feed here and the Deal sites tab shows whether it loaded.
+# "all": True means every post on the site is a flight deal from a home airport, so posts are
+# kept without needing Vancouver or Manila in the headline.
 FEEDS = [
     {"name": "Flytrippers", "url": "https://flytrippers.com/feed/"},
     {"name": "The Flight Deal", "url": "https://www.theflightdeal.com/feed/"},
     {"name": "Fly4Free", "url": "https://www.fly4free.com/feed/"},
+    {"name": "YVR Deals", "url": "https://www.yvrdeals.com/feed/", "all": True},
+    {"name": "The Poor Traveler", "url": "https://www.thepoortraveler.net/feed/"},
+    {"name": "Out of Town Blog", "url": "https://outoftownblog.com/feed/"},
+    {"name": "Philippine Flight Network", "url": "https://www.philippineflightnetwork.com/feeds/posts/default"},
+    {"name": "Airfarewatchdog", "url": "https://www.airfarewatchdog.com/blog/feed/"},
 ]
 UA = "Mozilla/5.0 (compatible; fare-radar/1.0; personal flight deal tracker)"
 KEEP_DAYS = 14
 MAX_ITEMS = 150
 
 HOME = re.compile(r"\b(vancouver|vancouverites?|yvr|manila|mnl)\b", re.I)
+# the home city named as a destination, so "Warsaw to the Philippines" can be thrown out
+LANDS_HOME = re.compile(r"\b(vancouver|yvr|manila|mnl|philippines?)\b", re.I)
+# "from Vancouver", so a headline that puts the home city after "to" can still be kept
+FROM_HOME = re.compile(r"\bfrom\s+[^.,;]{0,30}?\b(vancouver|yvr|manila|mnl)\b", re.I)
+FLIGHT = re.compile(r"(fares?|flights?|flying|airlines?|airfare|round.?trip|one.?way|"
+                    r"non.?stop|seat sale|piso|promo|business class|[$€£]\s?\d)", re.I)
 NOT_FLIGHT = re.compile(r"\b(hotels?|resorts?|hostels?|airbnb|cruises?|car rental)\b", re.I)
 ERROR = re.compile(r"error fare|mistake fare|pricing error|glitch|price error", re.I)
 TAGS = re.compile(r"<[^>]+>")
+SPLIT_TO = re.compile(r"\bto\b", re.I)
+
+
+def leaves_home(title, tags):
+    """True when the post looks like a flight LEAVING Vancouver or Manila.
+
+    Without this, feeds that cover a whole country fill the page with fares into
+    Manila from Europe, which are no use when you are flying out of Manila.
+    """
+    if not HOME.search(title + " " + " ".join(tags)):
+        return False
+    parts = SPLIT_TO.split(title, maxsplit=1)
+    if len(parts) == 2 and LANDS_HOME.search(parts[1]):
+        return bool(HOME.search(parts[0]) or FROM_HOME.search(title))
+    return True
+
+
+def worth_keeping(title, tags, every=False):
+    """A post is kept if it is about a flight and the flight leaves a home airport."""
+    if NOT_FLIGHT.search(title) or not FLIGHT.search(title):
+        return False
+    return True if every else leaves_home(title, tags)
 
 
 def ctx():
@@ -149,12 +184,14 @@ def run(feeds=FEEDS, fetcher=fetch, now=None):
             posts = parse_feed(fetcher(feed["url"]))
             st["ok"], st["posts"] = True, len(posts)
             for p in posts:
-                if not HOME.search(p["title"] + " " + " ".join(p["tags"])) or NOT_FLIGHT.search(p["title"]):
+                if not worth_keeping(p["title"], p["tags"], feed.get("all", False)):
                     continue
                 d = parse_date(p["date"]) or now
                 iid = hashlib.sha1(p["link"].encode()).hexdigest()[:16]
                 found[iid] = {"id": iid, "source": feed["name"], "title": p["title"][:220], "link": p["link"],
                               "published": d.isoformat(timespec="seconds"), "error": bool(ERROR.search(p["title"]))}
+                if feed.get("all"):
+                    found[iid]["all"] = True
                 st["matched"] += 1
         except Exception as e:
             st["error"] = str(e)[:160]
@@ -163,9 +200,13 @@ def run(feeds=FEEDS, fetcher=fetch, now=None):
             print(f"  {feed['name']}: {st['posts']} posts, {st['matched']} about Vancouver or Manila")
         status.append(st)
 
-    # keep recent posts from earlier runs, so a post does not vanish when the site drops it from its feed
+    # keep recent posts from earlier runs, so a post does not vanish when the site drops it from its feed.
+    # They are re-checked against the current rules, on the headline alone, so tightening the rules
+    # clears out posts that an older run let through.
     cutoff = (now - dt.timedelta(days=KEEP_DAYS)).isoformat(timespec="seconds")
-    items = {**{k: v for k, v in old.items() if v["published"] >= cutoff and not NOT_FLIGHT.search(v["title"])}, **found}
+    kept_old = {k: v for k, v in old.items()
+                if v["published"] >= cutoff and worth_keeping(v["title"], [], v.get("all", False))}
+    items = {**kept_old, **found}
     items = sorted(items.values(), key=lambda i: i["published"], reverse=True)[:MAX_ITEMS]
 
     seen_path = os.path.join(DATA, "seen_curated.json")

@@ -1,5 +1,12 @@
 {
   "email": false,
+  "scan": [
+    "YVR-TYO", "YVR-SEL", "YVR-HKG", "YVR-TPE", "YVR-SIN", "YVR-BKK",
+    "YVR-MNL", "YVR-LAX", "YVR-SFO", "YVR-YYZ", "YVR-LHR", "YVR-CUN",
+    "YVR-HNL", "YVR-SYD", "YVR-MEX", "YVR-DEL",
+    "MNL-TYO", "MNL-SEL", "MNL-HKG", "MNL-TPE", "MNL-SIN", "MNL-BKK",
+    "MNL-DXB", "MNL-SYD", "MNL-LAX", "MNL-YVR"
+  ],
   "min_pct": 30,
   "types": [
     "error",

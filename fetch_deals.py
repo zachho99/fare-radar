@@ -31,7 +31,9 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(ROOT, "data")
 OUT = os.path.join(ROOT, "deals.json")
 
-MIN_SAMPLES = 4      # fares needed on a route before we trust its "usual" price
+MIN_SAMPLES = 4      # fares needed on a route before a "usual" price is shown at all
+DEAL_SAMPLES = 8     # fares needed before cached fares alone may flag a deal
+ERROR_SAMPLES = 16   # fares needed before cached fares alone may cry error fare
 DEAL_PCT = 20        # % below usual to count as a deal
 HOT_PCT = 35
 ERROR_PCT = 55
@@ -110,6 +112,39 @@ def region(cc, tz):
         "America": "Latin America", "Africa": "Africa",
         "Australia": "Oceania & Pacific", "Pacific": "Oceania & Pacific",
     }.get(top, "Other")
+
+
+def judge(price, fares, n, gbase):
+    """Work out the usual price for a route, and whether this fare is a deal.
+
+    Google's own typical price range wins when we have one. A median of cached fares is
+    built from whatever other people happened to search, so on a thin route it means
+    nothing, and a route judged on cached fares alone has to clear a much higher bar.
+    Returns (typical, pct below typical, basis, deal tier or None).
+    """
+    grange = (gbase or {}).get("typical")
+    if grange:
+        typical, basis = round((grange[0] + grange[1]) / 2), "google"
+    elif n >= MIN_SAMPLES:
+        typical, basis = statistics.median(f["price"] for f in fares), "cache"
+    else:
+        return None, 0, None, None
+
+    pct = round((1 - price / typical) * 100) if typical else 0
+    if pct < DEAL_PCT:
+        return typical, pct, basis, None
+
+    tier = "error" if pct >= ERROR_PCT else "hot" if pct >= HOT_PCT else "deal"
+    if basis == "google":
+        # and it has to beat the bottom of the range Google calls normal
+        deal = tier if price < grange[0] else None
+    elif n < DEAL_SAMPLES:
+        deal = None
+    elif tier == "error" and n < ERROR_SAMPLES:
+        deal = "hot"   # too few fares behind it to call an error fare
+    else:
+        deal = tier
+    return typical, pct, basis, deal
 
 
 def fetch_fares(extra):
@@ -196,6 +231,7 @@ def main():
     tomorrow = (now + dt.timedelta(days=1)).date().isoformat()
     place = places()
     history = load(os.path.join(DATA, "history.json"), {})
+    baselines = load(os.path.join(DATA, "baselines.json"), {})
     watch = load(os.path.join(ROOT, "config.json"), {}).get("watch", [])
     previous = {(r["origin"], r["dest"]): r for r in load(OUT, {}).get("routes", []) if r.get("deal") or r.get("watch_hit")}
 
@@ -218,17 +254,13 @@ def main():
             rt_all[(origin, dest)] = fares
             best = fares[0]
             n = len(fares)
-            typical = statistics.median(f["price"] for f in fares) if n >= MIN_SAMPLES else None
-            pct = round((1 - best["price"] / typical) * 100) if typical else 0
-
             key = f"{origin}-{dest}"
+            gbase = baselines.get(key)
+            typical, pct, basis, deal = judge(best["price"], fares, n, gbase)
+
             h = history.setdefault(key, {})
             h[today] = min(best["price"], h.get(today, best["price"]))
             low90 = min(h.values())
-
-            deal = None
-            if typical and pct >= DEAL_PCT:
-                deal = "error" if pct >= ERROR_PCT else "hot" if pct >= HOT_PCT else "deal"
 
             options, seen = [], set()
             for f in fares:
@@ -243,6 +275,9 @@ def main():
             routes.append({
                 "origin": origin, "dest": dest, "city": city, "country": country, "region": reg,
                 "price": best["price"], "typical": typical, "pct": pct, "n": n, "deal": deal,
+                "basis": basis,
+                "gbase": ({k: gbase.get(k) for k in ("price", "level", "typical", "checked_at")}
+                          if basis == "google" else None),
                 "depart": best["depart"], "ret": best["ret"], "stops": best["stops"],
                 "gate": best["gate"], "found": best["found"], "low90": low90, "options": options,
                 "watch_hit": any(w.get("dest") == dest and w.get("origin", "any") in ("any", origin)
@@ -264,8 +299,10 @@ def main():
 
     oneways = oneway_section(rt_all, place, tomorrow)
 
+    judged = {b: sum(1 for r in routes if r["basis"] == b) for b in ("google", "cache", None)}
     save(OUT, {"generated_at": now.isoformat(timespec="seconds"), "origins": ORIGINS,
                "currency": "USD", "source": "Travelpayouts (Aviasales) Data API", "routes": routes,
+               "judged": {"google": judged["google"], "cache": judged["cache"], "unknown": judged[None]},
                "oneways": oneways})
     save(os.path.join(DATA, "history.json"), history)
     save(os.path.join(DATA, "new_deals.json"), {"generated_at": now.isoformat(timespec="seconds"),
@@ -273,6 +310,8 @@ def main():
 
     deals = [r for r in routes if r["deal"]]
     print(f"{len(routes)} routes, {len(deals)} deals, {len(new)} new or cheaper since last run")
+    print(f"judged on a Google price range: {judged['google']}, on cached fares: {judged['cache']}, "
+          f"too few fares to judge: {judged[None]}")
     wins = [o for o in oneways if o["beats"]]
     print(f"{len(oneways)} one-way routes, {sum(1 for o in oneways if o['combo'])} with a usable pair, "
           f"{len(wins)} pairs beat the round trip")

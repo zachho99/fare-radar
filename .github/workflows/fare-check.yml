@@ -25,6 +25,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Refresh Google Flights price baselines
+        continue-on-error: true
+        env:
+          SERPAPI_KEY: ${{ secrets.SERPAPI_KEY }}
+        run: python3 verify_deals.py --scan
+
       - name: Fetch fares and find deals
         env:
           TP_TOKEN: ${{ secrets.TP_TOKEN }}

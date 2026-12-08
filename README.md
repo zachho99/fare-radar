@@ -11,7 +11,9 @@ page on GitHub Pages.
 
 - `fetch_deals.py` gets fares and finds deals. Writes `deals.json` and `data/`.
 - `notify.py` emails new deals. `python3 notify.py --dry-run` prints the email instead.
-- `config.json` sets what gets emailed (set `"email": true` to turn email alerts back on): minimum savings, deal types, and watched places
+- `verify_deals.py` asks Google Flights about a route. `--scan` refreshes price baselines, no flag checks new deals.
+- `config.json` holds the settings: `email` (set `true` to turn alerts back on), `scan` (routes to keep a
+  Google price baseline for), and what gets emailed, which is minimum savings, deal types, and watched places
   (`dest` is a city code such as `TYO`, `SEL`, `LON`; `max_usd` is your target price in USD).
 - `index.html` is the page. It reads `deals.json`.
 - `.github/workflows/fare-check.yml` is the schedule.
@@ -36,24 +38,50 @@ much thinner than round-trip data, so many routes have no usable pair, and most 
 
 ## Deal sites
 
-`fetch_feeds.py` reads the public RSS feeds of Flytrippers, The Flight Deal and Fly4Free, keeps posts that mention Vancouver or Manila, and writes `feeds.json`. Only the
-headline and link are stored, and each post opens on its own site. Posts are also added to the
-alert email (never older than 36 hours). Some sites block automated visits, so `feeds.json`
-records whether each feed loaded, and the Deal sites tab shows it. Secret Flying and Reddit
-were tried and block automated visits from GitHub, so they are not used. To add a feed, add it
-to `FEEDS` in `fetch_feeds.py`.
+`fetch_feeds.py` reads the public RSS feeds of deal sites run by people, which is where error
+fares usually turn up first, and writes `feeds.json`. Only the headline and link are stored, and
+each post opens on its own site. Posts are also added to the alert email (never older than 36 hours).
 
-## Google Flights double-check (optional)
+A post is kept when it is about a flight **leaving** Vancouver or Manila. Checking the direction
+matters: a feed covering a whole country otherwise fills the page with fares from Europe into
+Manila, which are no use when you fly out of Manila. A feed marked `"all": True` in `FEEDS` is a
+site where every post is already a flight deal from a home airport, so the headline does not have
+to name the city.
 
-`verify_deals.py` asks Google Flights (through SerpApi) whether a deal's price is still there
-before it is emailed. It adds a check mark to confirmed deals on the page and a sentence to the
-email. It needs a free SerpApi key saved as the repository secret `SERPAPI_KEY`. The free plan
-allows 250 searches a month, so it checks at most 3 deals per run and 240 per month, reuses a
-result for 3 days, and does nothing on the first run. Without the key it is skipped.
+Some sites block automated visits, so `feeds.json` records whether each feed loaded and the Deal
+sites tab shows it. Secret Flying and Reddit were tried and block GitHub's servers, so they are
+not used. To add a feed, add it to `FEEDS` in `fetch_feeds.py`. Feeds cannot be tested from a
+local checkout behind a restricted network; run the workflow and read the per-feed status.
+
+## Google Flights (optional)
+
+Both jobs below need a free SerpApi key saved as the repository secret `SERPAPI_KEY`, and are
+skipped without it. The free plan allows 250 searches a month and the two jobs share that budget,
+capped at 240.
+
+**`verify_deals.py --scan` builds price baselines.** For each route listed under `scan` in
+`config.json` it asks Google Flights for a sample trip (departing 56 days out, 14 nights) and
+stores the price and Google's own typical price range in `data/baselines.json`. One search per
+route per week, 4 per run, and it stops at 200 searches a month so the other job always has some
+left. This runs before `fetch_deals.py`, which then judges those routes against Google's range.
+
+**`verify_deals.py` with no flag double-checks deals.** It asks whether a deal's price is still
+there, adds a check mark to confirmed deals on the page and a sentence to the email. At most 3
+per run, a result is reused for 3 days, and it does nothing on the very first run.
 
 ## How deals are judged
 
-A route's usual price is the median of all fares found for it over the coming year
-(at least 4 fares needed). A fare 20% or more under that is a Deal, 35% or more a Hot
-deal, and 55% or more a Possible error fare. Prices are cached from recent searches,
-so always confirm before booking.
+Two ways, depending on what we know about the route.
+
+**With a Google baseline** (the routes under `scan` in `config.json`), the usual price is the
+middle of Google's typical price range. A fare counts as a deal only if it is 20% or more under
+that **and** beats the bottom of the range. This is the trustworthy path, and routes judged this
+way are marked `G` on the page.
+
+**Without one**, the usual price is the median of the fares other travellers found for that route
+over the coming year, which is all the Aviasales cache gives us. On a thin route that median is
+close to meaningless, so the bar is higher: 4 fares to show a usual price at all, 8 before
+anything may be called a deal, and 16 before it may be called a possible error fare.
+
+Either way, a fare 20% or more under usual is a Deal, 35% or more a Hot deal, and 55% or more a
+Possible error fare. Prices are cached from recent searches, so always confirm before booking.

@@ -12,6 +12,11 @@ Free SerpApi plan: 250 searches a month, so this is rationed:
   - nothing is checked on the very first run
   - the first run that has a key checks one deal, to prove the setup works
 
+Run with --scan instead and it does a different job: it refreshes a weekly price baseline
+for the routes listed under "scan" in config.json, writing data/baselines.json. fetch_deals.py
+then judges those routes against Google's own typical price range rather than a median of
+cached fares, which is what stops thin routes producing fake deals.
+
 Needs the SERPAPI_KEY environment variable (a GitHub repository secret).
 Run with --route YVR-TYO to check one route right now.
 """
@@ -36,6 +41,15 @@ MAX_PER_RUN = 3
 MONTH_CAP = 240
 CACHE_DAYS = 3
 TOLERANCE = 1.10   # Google within 10% of the fare we found counts as confirmed
+
+# --scan builds a price baseline for the routes listed under "scan" in config.json, so
+# fetch_deals.py can judge those routes against Google's own typical price range instead
+# of a median of cached fares. One search per route per week.
+SCAN_PER_RUN = 4
+SCAN_EVERY_DAYS = 7
+SCAN_RESERVE = 40     # searches of the month cap held back for checking real deals
+SCAN_OUT_DAYS = 56    # how far ahead the sample trip departs
+SCAN_NIGHTS = 14      # how long the sample trip lasts
 
 
 def ssl_context():
@@ -94,15 +108,38 @@ def airport_map():
     return out
 
 
-def check(route, key, airports):
-    """Ask Google Flights about one route and dates. Returns a result dict."""
-    dest = route["dest"]
+def google_flights(origin, dest, depart, ret, key, airports):
+    """One Google Flights round-trip search through SerpApi. Costs one search."""
     arrival = ",".join(airports.get(dest, [dest]))
     q = urllib.parse.urlencode({
-        "engine": "google_flights", "departure_id": route["origin"], "arrival_id": arrival,
-        "outbound_date": route["depart"], "return_date": route["ret"], "type": 1,
+        "engine": "google_flights", "departure_id": origin, "arrival_id": arrival,
+        "outbound_date": depart, "return_date": ret, "type": 1,
         "currency": "USD", "hl": "en", "adults": 1, "api_key": key})
-    d = get_json(f"{SERP}?{q}")
+    return get_json(f"{SERP}?{q}")
+
+
+def no_results(d):
+    """True when Google simply found no flights. Raises on a real API error."""
+    if not d.get("error") or d.get("best_flights") or d.get("other_flights"):
+        return False
+    msg = str(d["error"])
+    if "hasn't returned any results" in msg or "no results" in msg.lower():
+        return True
+    raise RuntimeError(msg[:200])
+
+
+def prices_and_insights(d):
+    prices = [f["price"] for f in (d.get("best_flights") or []) + (d.get("other_flights") or []) if f.get("price")]
+    ins = d.get("price_insights") or {}
+    rng = ins.get("typical_price_range")
+    ok = (isinstance(rng, list) and len(rng) == 2
+          and all(isinstance(v, (int, float)) and v > 0 for v in rng) and rng[0] <= rng[1])
+    return prices, ins.get("price_level"), (rng if ok else None)
+
+
+def check(route, key, airports):
+    """Ask Google Flights about one route and dates. Returns a result dict."""
+    d = google_flights(route["origin"], route["dest"], route["depart"], route["ret"], key, airports)
     return interpret(route, d)
 
 
@@ -111,20 +148,109 @@ def interpret(route, d):
     res = {"origin": route["origin"], "dest": route["dest"], "depart": route["depart"], "ret": route["ret"],
            "our_price": route["price"], "checked_at": now, "google_price": None, "level": None,
            "typical": None, "status": "none"}
-    if d.get("error") and not (d.get("best_flights") or d.get("other_flights")):
-        msg = str(d["error"])
-        if "hasn't returned any results" in msg or "no results" in msg.lower():
-            return res
-        raise RuntimeError(msg[:200])
-    prices = [f["price"] for f in (d.get("best_flights") or []) + (d.get("other_flights") or []) if f.get("price")]
-    ins = d.get("price_insights") or {}
-    res["level"] = ins.get("price_level")
-    rng = ins.get("typical_price_range")
-    res["typical"] = rng if isinstance(rng, list) and len(rng) == 2 else None
+    if no_results(d):
+        return res
+    prices, res["level"], res["typical"] = prices_and_insights(d)
     if prices:
         res["google_price"] = min(prices)
         res["status"] = "confirmed" if res["google_price"] <= route["price"] * TOLERANCE else "higher"
     return res
+
+
+def scan_dates(now):
+    out = (now + dt.timedelta(days=SCAN_OUT_DAYS)).date()
+    return out.isoformat(), (out + dt.timedelta(days=SCAN_NIGHTS)).isoformat()
+
+
+def baseline(origin, dest, key, airports, now):
+    """Google's own price and typical price range for a sample trip on one route."""
+    depart, ret = scan_dates(now)
+    d = google_flights(origin, dest, depart, ret, key, airports)
+    price, level, typical = None, None, None
+    if not no_results(d):
+        prices, level, typical = prices_and_insights(d)
+        price = min(prices) if prices else None
+    return {"origin": origin, "dest": dest, "depart": depart, "ret": ret, "price": price,
+            "level": level, "typical": typical, "checked_at": now.isoformat(timespec="seconds")}
+
+
+def scan_list():
+    """Routes to keep a baseline for, from config.json, as (origin, dest) pairs."""
+    out = []
+    for item in load(os.path.join(ROOT, "config.json"), {}).get("scan", []):
+        parts = str(item).upper().replace("_", "-").split("-")
+        if len(parts) == 2 and all(p.strip() for p in parts):
+            pair = (parts[0].strip(), parts[1].strip())
+            if pair not in out:
+                out.append(pair)
+    return out
+
+
+def write_status(updates):
+    """Merge into data/serpapi_status.json, so --scan and the deal check do not erase each other."""
+    path = os.path.join(DATA, "serpapi_status.json")
+    st = load(path, {})
+    st.update(updates)
+    save(path, st)
+
+
+def run_scan(key, now, month):
+    path = os.path.join(DATA, "baselines.json")
+    base = load(path, {})
+    routes = scan_list()
+    if not routes:
+        print('No "scan" routes in config.json, nothing to baseline.')
+        return 0
+
+    usage_path = os.path.join(DATA, "serpapi_usage.json")
+    usage = load(usage_path, {})
+    used = usage.get(month, 0)
+    budget = MONTH_CAP - SCAN_RESERVE
+    stale = (now - dt.timedelta(days=SCAN_EVERY_DAYS)).isoformat(timespec="seconds")
+    due = [p for p in routes if base.get(f"{p[0]}-{p[1]}", {}).get("checked_at", "") < stale]
+    due.sort(key=lambda p: base.get(f"{p[0]}-{p[1]}", {}).get("checked_at", ""))
+
+    if not key:
+        print("SERPAPI_KEY is not set, so no baselines were refreshed.")
+        write_status({"scan": {"checked_at": now.isoformat(timespec="seconds"), "ok": None,
+                               "message": "SERPAPI_KEY is not set, so routes are judged on cached fares only.",
+                               "checks_this_run": 0, "routes": len(routes), "due": len(due)}})
+        return 0
+
+    done, msg = 0, ""
+    airports = airport_map() if due else {}
+    for origin, dest in due:
+        if done >= SCAN_PER_RUN:
+            break
+        if used >= budget:
+            msg = f"Scan budget for {month} is used up ({used} of {budget}), holding the rest back for deal checks."
+            print(msg)
+            break
+        try:
+            b = baseline(origin, dest, key, airports, now)
+        except Exception as e:
+            msg = f"{origin}-{dest}: {e}"
+            print("Baseline failed:", msg)
+            break
+        used += 1
+        done += 1
+        base[f"{origin}-{dest}"] = b
+        rng = f"{b['typical'][0]}-{b['typical'][1]}" if b["typical"] else "no range"
+        print(f"  {origin}-{dest}: Google ${b['price']}, typical {rng}, level {b['level']}")
+        time.sleep(1)
+
+    usage[month] = used
+    save(usage_path, usage)
+    save(path, base)
+    write_status({"scan": {"checked_at": now.isoformat(timespec="seconds"), "ok": not msg,
+                           "message": msg or f"{done} baseline(s) refreshed.", "checks_this_run": done,
+                           "routes": len(routes), "due": len(due) - done},
+                  "used_this_month": used})
+    with_range = sum(1 for v in base.values() if v.get("typical"))
+    print(f"{done} refreshed, {len(due) - done} still due. "
+          f"{with_range} of {len(routes)} scan routes have a Google price range. "
+          f"({used} of {MONTH_CAP} searches used in {month})")
+    return 0
 
 
 def apply(results, *files):
@@ -146,9 +272,11 @@ def apply(results, *files):
 def main():
     now = dt.datetime.now(dt.timezone.utc)
     month = now.strftime("%Y-%m")
+    if "--scan" in sys.argv:
+        return run_scan(os.environ.get("SERPAPI_KEY", "").strip(), now, month)
+
     cache_path = os.path.join(DATA, "verified.json")
     usage_path = os.path.join(DATA, "serpapi_usage.json")
-    status_path = os.path.join(DATA, "serpapi_status.json")
 
     cache = load(cache_path, {})
     cutoff = (now - dt.timedelta(days=CACHE_DAYS)).isoformat(timespec="seconds")
@@ -216,7 +344,7 @@ def main():
     status["checks_this_run"] = done
     status["used_this_month"] = used
     save(cache_path, cache)
-    save(status_path, status)
+    write_status(status)
     apply(results, (os.path.join(ROOT, "deals.json"), "routes"), (os.path.join(ROOT, "data/new_deals.json"), "deals"))
     print(status["message"] or "Done.", f"({used} of {MONTH_CAP} checks used in {month})")
     return 0
