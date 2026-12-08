@@ -32,20 +32,17 @@ OUT = os.path.join(ROOT, "feeds.json")
 # so they are left out. Add a feed here and the Deal sites tab shows whether it loaded.
 # "all": True means every post on the site is a flight deal from a home airport, so posts are
 # kept without needing Vancouver or Manila in the headline.
-# "alt" lists more feed paths to try when the first one does not parse. The Poor Traveler
-# answered GitHub's servers with HTTP 403, like Secret Flying and Reddit, so it is left out.
+# "alt" lists more feed paths to try when the first one does not parse, and feeds.json
+# records which one worked. Tried and dropped, all tested from GitHub's servers:
+#   Secret Flying, Reddit r/flightdeals, The Poor Traveler  refuse automated visits (403 / 429)
+#   YVR Deals            404 on /feed, /feed/, /rss and /?feed=rss2, so it appears to have no RSS
+#   Airfarewatchdog      404 on /rss, /blog/rss and /feed, and /blog/feed/ returns a web page
+#   Philippine Flight Network   TLS handshake fails, with and without www
 FEEDS = [
     {"name": "Flytrippers", "url": "https://flytrippers.com/feed/"},
     {"name": "The Flight Deal", "url": "https://www.theflightdeal.com/feed/"},
     {"name": "Fly4Free", "url": "https://www.fly4free.com/feed/"},
     {"name": "Out of Town Blog", "url": "https://outoftownblog.com/feed/"},
-    {"name": "YVR Deals", "url": "https://www.yvrdeals.com/feed", "all": True,
-     "alt": ["https://www.yvrdeals.com/rss", "https://www.yvrdeals.com/?feed=rss2",
-             "https://yvrdeals.com/feed/"]},
-    {"name": "Airfarewatchdog", "url": "https://www.airfarewatchdog.com/rss",
-     "alt": ["https://www.airfarewatchdog.com/blog/rss", "https://www.airfarewatchdog.com/feed"]},
-    {"name": "Philippine Flight Network", "url": "https://philippineflightnetwork.com/feeds/posts/default",
-     "alt": ["https://www.philippineflightnetwork.com/rss.xml"]},
 ]
 UA = "Mozilla/5.0 (compatible; fare-radar/1.0; personal flight deal tracker)"
 KEEP_DAYS = 14
@@ -208,8 +205,13 @@ def run(feeds=FEEDS, fetcher=fetch, now=None):
         try:
             st["url"], posts = load_feed(feed, fetcher)
             st["ok"], st["posts"] = True, len(posts)
+            skipped = []
             for p in posts:
                 if not worth_keeping(p["title"], p["tags"], feed.get("all", False)):
+                    # log posts that name a home city but were thrown out, so an over-strict
+                    # rule shows up in the run log instead of quietly emptying the tab
+                    if HOME.search(p["title"] + " " + " ".join(p["tags"])):
+                        skipped.append(p["title"][:90])
                     continue
                 d = parse_date(p["date"]) or now
                 iid = hashlib.sha1(p["link"].encode()).hexdigest()[:16]
@@ -223,6 +225,8 @@ def run(feeds=FEEDS, fetcher=fetch, now=None):
             print(f"  {feed['name']}: FAILED ({st['error']})")
         else:
             print(f"  {feed['name']}: {st['posts']} posts, {st['matched']} about Vancouver or Manila")
+            for t in skipped[:5]:
+                print(f"      skipped (not a flight out of home): {t}")
         status.append(st)
 
     # keep recent posts from earlier runs, so a post does not vanish when the site drops it from its feed.

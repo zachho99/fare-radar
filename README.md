@@ -53,10 +53,16 @@ A feed may list more paths under `"alt"`. They are tried in turn, one quick atte
 one parses, and `feeds.json` records which one worked. This is for sites whose feed path has to
 be found by trying.
 
-Some sites block automated visits, so `feeds.json` records whether each feed loaded and the Deal
-sites tab shows it. Secret Flying and Reddit were tried and block GitHub's servers, so they are
-not used. To add a feed, add it to `FEEDS` in `fetch_feeds.py`. Feeds cannot be tested from a
-local checkout behind a restricted network; run the workflow and read the per-feed status.
+Some sites block automated visits and some publish no feed at all, so `feeds.json` records
+whether each feed loaded and the Deal sites tab shows it. The comment above `FEEDS` in
+`fetch_feeds.py` lists the sites already tried and why each was dropped, so the same dead ends
+are not walked twice. Notably there is no working RSS feed for a Vancouver-only or Manila-only
+deal site, so the feeds here are national or international ones filtered down to home departures.
+
+To add a feed, add it to `FEEDS`. Feeds cannot be tested from a local checkout behind a
+restricted network, and reaching a site locally would not prove GitHub's servers can reach it
+anyway, so run the workflow and read the per-feed status. The run log also prints posts that
+named a home city but were filtered out, which is how you spot a rule that has become too strict.
 
 ## Google Flights (optional)
 
