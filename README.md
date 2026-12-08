@@ -44,9 +44,14 @@ each post opens on its own site. Posts are also added to the alert email (never 
 
 A post is kept when it is about a flight **leaving** Vancouver or Manila. Checking the direction
 matters: a feed covering a whole country otherwise fills the page with fares from Europe into
-Manila, which are no use when you fly out of Manila. A feed marked `"all": True` in `FEEDS` is a
-site where every post is already a flight deal from a home airport, so the headline does not have
-to name the city.
+Manila, which are no use when you fly out of Manila. Routes are written as "Vancouver to Tokyo"
+by some sites and "Seattle – Manila" by others, so both forms are read. A feed marked
+`"all": True` in `FEEDS` is a site where every post is already a flight deal from a home airport,
+so the headline does not have to name the city.
+
+A feed may list more paths under `"alt"`. They are tried in turn, one quick attempt each, until
+one parses, and `feeds.json` records which one worked. This is for sites whose feed path has to
+be found by trying.
 
 Some sites block automated visits, so `feeds.json` records whether each feed loaded and the Deal
 sites tab shows it. Secret Flying and Reddit were tried and block GitHub's servers, so they are

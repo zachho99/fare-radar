@@ -32,15 +32,20 @@ OUT = os.path.join(ROOT, "feeds.json")
 # so they are left out. Add a feed here and the Deal sites tab shows whether it loaded.
 # "all": True means every post on the site is a flight deal from a home airport, so posts are
 # kept without needing Vancouver or Manila in the headline.
+# "alt" lists more feed paths to try when the first one does not parse. The Poor Traveler
+# answered GitHub's servers with HTTP 403, like Secret Flying and Reddit, so it is left out.
 FEEDS = [
     {"name": "Flytrippers", "url": "https://flytrippers.com/feed/"},
     {"name": "The Flight Deal", "url": "https://www.theflightdeal.com/feed/"},
     {"name": "Fly4Free", "url": "https://www.fly4free.com/feed/"},
-    {"name": "YVR Deals", "url": "https://www.yvrdeals.com/feed/", "all": True},
-    {"name": "The Poor Traveler", "url": "https://www.thepoortraveler.net/feed/"},
     {"name": "Out of Town Blog", "url": "https://outoftownblog.com/feed/"},
-    {"name": "Philippine Flight Network", "url": "https://www.philippineflightnetwork.com/feeds/posts/default"},
-    {"name": "Airfarewatchdog", "url": "https://www.airfarewatchdog.com/blog/feed/"},
+    {"name": "YVR Deals", "url": "https://www.yvrdeals.com/feed", "all": True,
+     "alt": ["https://www.yvrdeals.com/rss", "https://www.yvrdeals.com/?feed=rss2",
+             "https://yvrdeals.com/feed/"]},
+    {"name": "Airfarewatchdog", "url": "https://www.airfarewatchdog.com/rss",
+     "alt": ["https://www.airfarewatchdog.com/blog/rss", "https://www.airfarewatchdog.com/feed"]},
+    {"name": "Philippine Flight Network", "url": "https://philippineflightnetwork.com/feeds/posts/default",
+     "alt": ["https://www.philippineflightnetwork.com/rss.xml"]},
 ]
 UA = "Mozilla/5.0 (compatible; fare-radar/1.0; personal flight deal tracker)"
 KEEP_DAYS = 14
@@ -49,6 +54,8 @@ MAX_ITEMS = 150
 HOME = re.compile(r"\b(vancouver|vancouverites?|yvr|manila|mnl)\b", re.I)
 # the home city named as a destination, so "Warsaw to the Philippines" can be thrown out
 LANDS_HOME = re.compile(r"\b(vancouver|yvr|manila|mnl|philippines?)\b", re.I)
+# deal sites write a route as "Vancouver to Tokyo", "Seattle - Manila" or "Seattle – Manila"
+ROUTE_SPLIT = re.compile(r"\s+(?:to|-|>)\s+|\s*[–—→]\s*", re.I)
 # "from Vancouver", so a headline that puts the home city after "to" can still be kept
 FROM_HOME = re.compile(r"\bfrom\s+[^.,;]{0,30}?\b(vancouver|yvr|manila|mnl)\b", re.I)
 FLIGHT = re.compile(r"(fares?|flights?|flying|airlines?|airfare|round.?trip|one.?way|"
@@ -56,7 +63,6 @@ FLIGHT = re.compile(r"(fares?|flights?|flying|airlines?|airfare|round.?trip|one.
 NOT_FLIGHT = re.compile(r"\b(hotels?|resorts?|hostels?|airbnb|cruises?|car rental)\b", re.I)
 ERROR = re.compile(r"error fare|mistake fare|pricing error|glitch|price error", re.I)
 TAGS = re.compile(r"<[^>]+>")
-SPLIT_TO = re.compile(r"\bto\b", re.I)
 
 
 def leaves_home(title, tags):
@@ -67,8 +73,9 @@ def leaves_home(title, tags):
     """
     if not HOME.search(title + " " + " ".join(tags)):
         return False
-    parts = SPLIT_TO.split(title, maxsplit=1)
-    if len(parts) == 2 and LANDS_HOME.search(parts[1]):
+    parts = ROUTE_SPLIT.split(title)
+    if len(parts) > 1 and any(LANDS_HOME.search(p) for p in parts[1:]):
+        # the home city sits on the arriving side of the route
         return bool(HOME.search(parts[0]) or FROM_HOME.search(title))
     return True
 
@@ -159,17 +166,35 @@ def parse_feed(raw):
     return items
 
 
-def fetch(url):
+def fetch(url, tries=2, timeout=45):
     last = None
-    for i in range(2):
+    for i in range(tries):
         try:
             req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "application/rss+xml, application/atom+xml, application/xml, text/xml, */*"})
-            with urllib.request.urlopen(req, context=CTX, timeout=45) as r:
+            with urllib.request.urlopen(req, context=CTX, timeout=timeout) as r:
                 return r.read()
         except Exception as e:
             last = e
-            time.sleep(2)
+            if i + 1 < tries:
+                time.sleep(2)
     raise RuntimeError(str(last))
+
+
+def load_feed(feed, fetcher):
+    """Try the feed's URL, then any in "alt", until one parses. Returns (url, posts).
+
+    Candidates get one quick attempt each so a site with no feed cannot stall the run;
+    a feed with only one URL keeps the normal retry.
+    """
+    cands = [feed["url"]] + list(feed.get("alt", []))
+    solo = len(cands) == 1
+    last = None
+    for u in cands:
+        try:
+            return u, parse_feed(fetcher(u, 2 if solo else 1, 45 if solo else 20))
+        except Exception as e:
+            last = e
+    raise last
 
 
 def run(feeds=FEEDS, fetcher=fetch, now=None):
@@ -181,7 +206,7 @@ def run(feeds=FEEDS, fetcher=fetch, now=None):
         st = {"name": feed["name"], "url": feed["url"], "ok": False, "posts": 0, "matched": 0, "error": "",
               "checked_at": now.isoformat(timespec="seconds")}
         try:
-            posts = parse_feed(fetcher(feed["url"]))
+            st["url"], posts = load_feed(feed, fetcher)
             st["ok"], st["posts"] = True, len(posts)
             for p in posts:
                 if not worth_keeping(p["title"], p["tags"], feed.get("all", False)):
