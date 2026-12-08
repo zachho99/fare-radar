@@ -202,6 +202,21 @@ def run_scan(key, now, month):
         print('No "scan" routes in config.json, nothing to baseline.')
         return 0
 
+    # forget baselines for routes that have been taken out of the scan list
+    base = {k: v for k, v in base.items() if tuple(k.split("-")) in set(routes)}
+
+    # Only scan routes the fare data actually carries. A baseline for anything else can never
+    # be matched to a route, so it would burn a search every week for nothing. This also
+    # catches an airport code written where the fare data uses a city code, YYZ for YTO say.
+    known = {(r["origin"], r["dest"]) for r in load(os.path.join(ROOT, "deals.json"), {}).get("routes", [])}
+    if known:
+        for o, d in [p for p in routes if p not in known]:
+            print(f"  skipping {o}-{d}: no cached fares on that route, so a baseline could not be used")
+        routes = [p for p in routes if p in known]
+        if not routes:
+            print("None of the scan routes have cached fares yet.")
+            return 0
+
     usage_path = os.path.join(DATA, "serpapi_usage.json")
     usage = load(usage_path, {})
     used = usage.get(month, 0)

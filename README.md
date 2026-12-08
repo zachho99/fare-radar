@@ -76,6 +76,12 @@ stores the price and Google's own typical price range in `data/baselines.json`. 
 route per week, 4 per run, and it stops at 200 searches a month so the other job always has some
 left. This runs before `fetch_deals.py`, which then judges those routes against Google's range.
 
+Write each route the way the fare data does, which is usually a **city** code rather than an
+airport code: `YVR-YTO` not `YVR-YYZ`, `YVR-LON` not `YVR-LHR`. A route the fare data does not
+carry is skipped with a line in the run log, so a wrong code or a route with no cached fares
+shows up instead of quietly spending a search every week. Baselines for routes dropped from the
+list are forgotten on the next scan.
+
 **`verify_deals.py` with no flag double-checks deals.** It asks whether a deal's price is still
 there, adds a check mark to confirmed deals on the page and a sentence to the email. At most 3
 per run, a result is reused for 3 days, and it does nothing on the very first run.
