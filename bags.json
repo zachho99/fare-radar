@@ -1,0 +1,12 @@
+{
+  "note": "Bag costs are YOUR assumptions, not quotes. They exist so you can compare fares on what you will actually pay. No free flight data source publishes real baggage fees per fare, so nothing here is fetched: edit the numbers to match what you really get charged.",
+  "currency": "USD",
+  "assumed": {
+    "carry_on": 0,
+    "checked_1": 75,
+    "checked_2": 175
+  },
+  "airlines": {
+    "_comment": "Per-airline overrides. Key by IATA code as shown on the deal, for example WS, 5J, AC, PR, Z2, ZG. Any key you add wins over assumed. Example: \"5J\": { \"carry_on\": 0, \"checked_1\": 25, \"checked_2\": 55 }"
+  }
+}

@@ -11,7 +11,8 @@ page on GitHub Pages.
 
 - `fetch_deals.py` gets fares and finds deals. Writes `deals.json` and `data/`.
 - `notify.py` emails new deals. `python3 notify.py --dry-run` prints the email instead.
-- `verify_deals.py` asks Google Flights about a route. `--scan` refreshes price baselines, no flag checks new deals.
+- `bags.json` is what you assume bags cost. Nothing fetches it, you edit it.
+- `verify_deals.py` asks Google Flights about a route. `--scan` refreshes price baselines, `--calendar` prices nearby dates, no flag checks new deals.
 - `config.json` holds the settings: `email` (set `true` to turn alerts back on), `scan` (routes to keep a
   Google price baseline for), and what gets emailed, which is minimum savings, deal types, and watched places
   (`dest` is a city code such as `TYO`, `SEL`, `LON`; `max_usd` is your target price in USD).
@@ -85,6 +86,40 @@ list are forgotten on the next scan.
 **`verify_deals.py` with no flag double-checks deals.** It asks whether a deal's price is still
 there, adds a check mark to confirmed deals on the page and a sentence to the email. At most 3
 per run, a result is reused for 3 days, and it does nothing on the very first run.
+
+## Nearby dates and trip length
+
+Open a deal and the sheet shows two panels.
+
+**Nearby dates** is the days either side of the deal's departure, at the same trip length, so you
+can see whether leaving a day or two later is cheaper. This comes from Google Flights through
+`verify_deals.py --calendar`, which uses the `google_flights_calendar` engine. One search prices a
+whole range of departure dates, which makes it cheap per route, but it holds the trip length
+fixed, so a different length needs another search. It is rationed to 2 routes a run, 60 searches a
+month and a result is reused for 7 days, best deals first. Routes without a calendar fall back to
+showing whatever other dates the fare cache happens to hold, which is usually not the adjacent
+days.
+
+**Trip length** is the cheapest cached fare at each number of nights on that route, so you can see
+what a longer or shorter trip costs. This is free, from fares already fetched, and sparse: the
+cache only holds dates other travellers searched, around 2,000 fares over roughly 260 routes.
+
+## Bag costs
+
+`get_latest_prices` carries no baggage information, and Google's structured bag prices need a
+separate paid search for every single itinerary, so **no bag figure here is fetched from anywhere.**
+The Bags filter adds your own assumed cost from `bags.json` to every fare and sorts on the total,
+which is for comparing fares against each other rather than for knowing a real final price. Totals
+built this way are marked `est` and name the airline, so you can check it.
+
+To make it accurate, edit `bags.json`. `assumed` applies to every airline, and anything under
+`airlines`, keyed by the IATA code shown on the deal, overrides it. The codes you will actually
+see from YVR and MNL are mostly WS (WestJet), 5J (Cebu Pacific), AC (Air Canada), UA, PR
+(Philippine Airlines), Z2 (Philippines AirAsia) and ZG (ZIPAIR).
+
+The airline comes from `prices_for_dates`, a second bulk call per home airport that
+`get_latest_prices` cannot give, which also supplies the real airports (NRT rather than TYO) and a
+booking link.
 
 ## How deals are judged
 

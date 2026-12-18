@@ -24,6 +24,8 @@ import urllib.request
 
 ORIGINS = ["YVR", "MNL"]
 API = "https://api.travelpayouts.com/aviasales/v3/get_latest_prices"
+DATED_API = "https://api.travelpayouts.com/aviasales/v3/prices_for_dates"
+AIRLINES_URL = "https://api.travelpayouts.com/data/en/airlines.json"
 CITIES_URL = "https://api.travelpayouts.com/data/en/cities.json"
 COUNTRIES_URL = "https://api.travelpayouts.com/data/en/countries.json"
 
@@ -38,6 +40,7 @@ DEAL_PCT = 20        # % below usual to count as a deal
 HOT_PCT = 35
 ERROR_PCT = 55
 HISTORY_DAYS = 90
+OPTIONS_CAP = 24     # date pairs kept per route, for the nearby-dates panel
 
 MIDDLE_EAST = {"AE", "QA", "SA", "OM", "BH", "KW", "JO", "IL", "LB", "IQ", "IR", "YE", "SY"}
 NORTH_AMERICA = {"US", "CA"}
@@ -112,6 +115,43 @@ def region(cc, tz):
         "America": "Latin America", "Africa": "Africa",
         "Australia": "Oceania & Pacific", "Pacific": "Oceania & Pacific",
     }.get(top, "Other")
+
+
+
+def airline_names():
+    """IATA code -> airline name. Cached for 30 days."""
+    cache = os.path.join(DATA, "airlines.json")
+    if os.path.exists(cache) and time.time() - os.path.getmtime(cache) < 30 * 86400:
+        return load(cache, {})
+    out = {}
+    for a in get_json(AIRLINES_URL):
+        if a.get("code") and a.get("name"):
+            out[a["code"]] = a["name"]
+    save(cache, out)
+    return out
+
+
+def flight_details(origin):
+    """(dest, depart, return) -> airline, flight number, real airports, booking link.
+
+    get_latest_prices carries no airline, and baggage fees are per airline, so this second
+    bulk call fills that in. It is one request per home airport and matched every best fare
+    on the routes tested.
+    """
+    q = urllib.parse.urlencode({"origin": origin, "currency": "usd", "one_way": "false",
+                                "limit": 1000, "sorting": "price", "group_by": "none"})
+    try:
+        d = get_json(f"{DATED_API}?{q}")
+    except Exception as e:
+        print(f"  could not get flight details for {origin}: {e}")
+        return {}
+    out = {}
+    for x in d.get("data") or []:
+        key = (x["destination"], (x.get("departure_at") or "")[:10], (x.get("return_at") or "")[:10])
+        out[key] = {"airline": x.get("airline") or "", "flight": x.get("flight_number") or "",
+                    "from_ap": x.get("origin_airport") or "", "to_ap": x.get("destination_airport") or "",
+                    "link": x.get("link") or ""}
+    return out
 
 
 def judge(price, fares, n, gbase):
@@ -232,12 +272,14 @@ def main():
     place = places()
     history = load(os.path.join(DATA, "history.json"), {})
     baselines = load(os.path.join(DATA, "baselines.json"), {})
+    names = airline_names()
     watch = load(os.path.join(ROOT, "config.json"), {}).get("watch", [])
     previous = {(r["origin"], r["dest"]): r for r in load(OUT, {}).get("routes", []) if r.get("deal") or r.get("watch_hit")}
 
     routes = []
     rt_all = {}
     for origin in ORIGINS:
+        details = flight_details(origin)
         by_dest = {}
         for x in fetch_origin(origin):
             if x.get("trip_class") != 0 or not x.get("actual", True) or not x.get("return_date"):
@@ -256,6 +298,7 @@ def main():
             n = len(fares)
             key = f"{origin}-{dest}"
             gbase = baselines.get(key)
+            det = details.get((dest, best["depart"], best["ret"]), {})
             typical, pct, basis, deal = judge(best["price"], fares, n, gbase)
 
             h = history.setdefault(key, {})
@@ -267,8 +310,10 @@ def main():
                 if (f["depart"], f["ret"]) in seen:
                     continue
                 seen.add((f["depart"], f["ret"]))
-                options.append({k: f[k] for k in ("depart", "ret", "price", "stops")})
-                if len(options) == 6:
+                opt = {k: f[k] for k in ("depart", "ret", "price", "stops")}
+                opt["nights"] = nights_between(f["depart"], f["ret"])
+                options.append(opt)
+                if len(options) == OPTIONS_CAP:
                     break
 
             city, country, reg = place.get(dest, [dest, "", "Other"])
@@ -280,6 +325,10 @@ def main():
                           if basis == "google" else None),
                 "depart": best["depart"], "ret": best["ret"], "stops": best["stops"],
                 "gate": best["gate"], "found": best["found"], "low90": low90, "options": options,
+                "nights": nights_between(best["depart"], best["ret"]),
+                "airline": det.get("airline", ""), "airline_name": names.get(det.get("airline", ""), ""),
+                "from_ap": det.get("from_ap", ""), "to_ap": det.get("to_ap", ""),
+                "book": ("https://www.aviasales.com" + det["link"]) if det.get("link") else "",
                 "watch_hit": any(w.get("dest") == dest and w.get("origin", "any") in ("any", origin)
                                  and (w.get("max_usd") is None or best["price"] <= w["max_usd"]) for w in watch),
             })

@@ -270,6 +270,14 @@ table.deals{width:100%;border-collapse:collapse;font-size:14px}
 .post-title{font-weight:600;color:var(--ink);text-decoration:none}
 .post-title:hover{text-decoration:underline}
 .chk{display:inline-block;margin-left:6px;font-size:12px;font-weight:700;cursor:help;vertical-align:middle}
+.nearby{max-height:250px;overflow:auto;border:1px solid var(--line);border-radius:8px;margin:6px 0 14px}
+.nearby table{font-size:13px;width:100%;border-collapse:collapse}
+.nearby td{padding:6px 10px;border-top:1px solid var(--line)}
+.nearby tr:first-child td{border-top:0}
+.nearby tr.now td{background:var(--surface-2);font-weight:700}
+.nearby .down{color:var(--std);font-weight:700}
+.nearby .up{color:var(--muted)}
+.s-h{margin:16px 0 2px;font-size:15px}
 .gmark{display:inline-block;margin-left:5px;padding:1px 4px;border-radius:4px;background:var(--surface-2);border:1px solid var(--line);font-size:10px;font-weight:700;letter-spacing:.04em;color:var(--muted);cursor:help;vertical-align:middle}
 .mini-link{display:inline-block;font-size:12.5px;font-weight:600;color:var(--ink);text-decoration:none;border:1px solid var(--line);border-radius:6px;padding:2px 8px;margin-right:4px;background:var(--surface);white-space:nowrap}
 .mini-link:hover{border-color:var(--ink)}
@@ -361,6 +369,13 @@ table.deals{width:100%;border-collapse:collapse;font-size:14px}
         <select id="f-sort"><option value="savings">Biggest savings</option><option value="price">Lowest price</option><option value="newest">Most recently found</option><option value="soonest">Departing soonest</option><option value="city">Destination A to Z</option></select></label>
       <label class="field grow"><span class="label">Search</span><input id="f-q" type="search" placeholder="City, country or airport code" autocomplete="off"></label>
       <div class="field"><span class="label">Stops</span><label class="check" for="f-nonstop"><input type="checkbox" id="f-nonstop"> Nonstop only</label></div>
+      <label class="field"><span class="label">Bags</span>
+        <select id="f-bags" title="Adds your assumed bag cost to every fare. Set the amounts in bags.json.">
+          <option value="none">Fare only</option>
+          <option value="carry">Plus carry-on</option>
+          <option value="c1">Plus 1 checked</option>
+          <option value="c2">Plus 2 checked</option>
+        </select></label>
       <div class="field"><span class="label">View</span><div class="segs" id="f-view" role="group" aria-label="View"></div></div>
     </div>
     <div class="resultbar">
@@ -477,6 +492,7 @@ var NO_DEAL = {label:"Regular price", cls:"t-none"};
 var REGION_ORDER = ["Asia","Europe","North America","Latin America","Oceania & Pacific","Middle East","Africa","Other"];
 var HUE = {"Asia":350,"Europe":215,"North America":190,"Latin America":28,"Oceania & Pacific":160,"Middle East":42,"Africa":300,"Other":250};
 
+var CALS = null, BAGS = null;
 var ROUTES = [], BY_ID = {}, META = null, REGIONS = [], OW = [], owQ = "", owWins = false, FEEDS = null, feedsLoaded = false, cErr = false;
 
 /* ---------- state ---------- */
@@ -484,7 +500,7 @@ var KEY = "fare-radar.v2";
 function defaults(){
   return {
     homes:{YVR:true, MNL:true}, currency:"local",
-    filters:{origin:"all", type:"deals", region:"all", sort:"savings", rev:false, view:"table", nonstop:false, q:""},
+    filters:{origin:"all", type:"deals", region:"all", sort:"savings", rev:false, view:"table", nonstop:false, bags:"none", q:""},
     watch:[{dest:"TYO",origin:"any",max:900,cur:"CAD",example:true},{dest:"SYD",origin:"MNL",max:30000,cur:"PHP",example:true}],
     prefs:{types:{error:true,hot:true,deal:true}, regions:{}, minPct:30, watchOnly:false},
     seen:[]
@@ -568,13 +584,80 @@ function card(r){
     '<div class="cbody">' +
       '<h3>' + esc(r.city) + '<span class="country">' + esc(r.country) + '</span></h3>' +
       '<p class="meta">Economy · ' + stopsLabel(r.stops) + (r.gate ? ' · found on ' + esc(r.gate) : '') + '</p>' +
-      '<div class="price-row"><span class="price">' + money(r.price, cur) + '</span>' + (r.pct > 0 ? '<span class="pct">−' + r.pct + '%</span>' : '') + '</div>' +
+      '<div class="price-row"><span class="price">' + money(totalOf(r), cur) + '</span>' + bagMark(r, cur) + (r.pct > 0 ? '<span class="pct">−' + r.pct + '%</span>' : '') + '</div>' +
       '<div class="usual">' + (r.typical ? 'Usually <span class="was">' + money(r.typical, cur) + '</span>' + basisMark(r) : 'Too few fares to compare yet') + '</div>' +
       '<div class="foot"><span>' + shortDate(r.depart) + ' to ' + shortDate(r.ret) + '</span><span>Found ' + ago(r.found) + '</span></div>' +
     '</div></article>';
 }
 function emptyBox(title, text){ return '<div class="empty"><b>' + title + '</b>' + text + '</div>'; }
 
+var BAG_KEY = {none:"", carry:"carry_on", c1:"checked_1", c2:"checked_2"};
+function bagCost(r){
+  var k = BAG_KEY[state.filters.bags || "none"];
+  if (!k || !BAGS) return 0;
+  var over = (BAGS.airlines || {})[r.airline] || {}, base = BAGS.assumed || {};
+  var v = (k in over) ? over[k] : base[k];
+  return typeof v === "number" ? v : 0;
+}
+function totalOf(r){ return r.price + bagCost(r); }
+function bagMark(r, cur){
+  var c = bagCost(r); if (!c) return "";
+  return '<span class="gmark" title="' + esc(money(r.price, cur) + " fare plus " + money(c, cur) +
+    " assumed for bags" + (r.airline_name ? " on " + r.airline_name : "") +
+    ". These are your own figures, from bags.json, not a quote.") + '">est</span>';
+}
+function diffCell(diff, cur, label){
+  if (label) return '<td class="num">' + label + '</td>';
+  var txt = diff === 0 ? "same" : (diff > 0 ? "+" : "\u2212") + money(Math.abs(diff), cur);
+  return '<td class="num ' + (diff < 0 ? "down" : diff > 0 ? "up" : "") + '">' + txt + '</td>';
+}
+function nearbyPanel(r, cur){
+  var c = CALS && CALS.routes ? CALS.routes[r.origin + "-" + r.dest] : null;
+  if (c && c.prices && c.prices.length){
+    var anchor = r.price;
+    c.prices.forEach(function(p){ if (p.d === r.depart) anchor = p.p; });
+    var low = c.prices.reduce(function(a,b){ return b.p < a.p ? b : a; });
+    var rows = c.prices.map(function(p){
+      var same = p.d === r.depart;
+      return '<tr' + (same ? ' class="now"' : '') + '><td>' + shortDate(p.d) +
+        (p.r ? ' <span class="d-sub">to ' + shortDate(p.r) + '</span>' : '') + '</td>' +
+        '<td class="num">' + money(p.p, cur) + '</td>' +
+        diffCell(p.p - anchor, cur, same ? "your date" : "") +
+        '<td>' + (p.p === low.p && !same ? '<span class="badge soft t-std">cheapest</span>' : '') + '</td></tr>';
+    }).join("");
+    return '<h3 class="s-h">Nearby dates, ' + c.nights + ' night' + (c.nights === 1 ? '' : 's') + '</h3>' +
+      '<p class="note">Live from Google Flights ' + ago(c.checked_at) + ', holding the trip length the same.</p>' +
+      '<div class="nearby"><table><tbody>' + rows + '</tbody></table></div>';
+  }
+  var opts = (r.options || []).filter(function(o){ return o.depart !== r.depart || o.ret !== r.ret; });
+  if (!opts.length) return "";
+  var list = opts.slice(0, 12).map(function(o){
+    return '<tr><td>' + shortDate(o.depart) + ' <span class="d-sub">to ' + shortDate(o.ret) + '</span></td>' +
+      '<td class="num">' + money(o.price, cur) + '</td>' + diffCell(o.price - r.price, cur, "") +
+      '<td class="c-sub">' + o.nights + ' nights</td></tr>';
+  }).join("");
+  return '<h3 class="s-h">Other dates on this route</h3>' +
+    '<p class="note">From cached fares, so the days right either side are usually missing. ' +
+    'Open Google Flights below to price every nearby date.</p>' +
+    '<div class="nearby"><table><tbody>' + list + '</tbody></table></div>';
+}
+function lengthPanel(r, cur){
+  var best = {};
+  (r.options || []).forEach(function(o){
+    if (!(o.nights in best) || o.price < best[o.nights]) best[o.nights] = o.price;
+  });
+  var keys = Object.keys(best).map(Number).sort(function(a, b){ return a - b; });
+  if (keys.length < 2) return "";
+  var mine = best[r.nights];
+  return '<h3 class="s-h">Trip length</h3>' +
+    '<p class="note">Cheapest cached fare at each length, so you can see what a longer or shorter trip costs.</p>' +
+    '<div class="nearby"><table><tbody>' + keys.map(function(k){
+      var same = k === r.nights;
+      return '<tr' + (same ? ' class="now"' : '') + '><td>' + k + ' night' + (k === 1 ? '' : 's') + '</td>' +
+        '<td class="num">' + money(best[k], cur) + '</td>' +
+        diffCell(mine ? best[k] - mine : 0, cur, same ? "your trip" : (mine ? "" : "-")) + '</tr>';
+    }).join("") + '</tbody></table></div>';
+}
 function verifyBadge(r){
   var v = r.verify; if (!v) return "";
   var t = v.status === "confirmed" ? ["\u2713", "Confirmed on Google Flights", "t-std"] :
@@ -617,7 +700,7 @@ function row(r){
   return '<tr class="row" tabindex="0" data-open="' + esc(r.id) + '" aria-label="' + esc(label) + '">' +
     '<td class="c-star"><button type="button" class="star-btn" data-watch="' + esc(r.dest) + '" aria-pressed="' + watched + '" aria-label="' + (watched ? "Remove " : "Add ") + esc(r.city) + (watched ? " from" : " to") + ' watchlist" title="' + (watched ? "On your watchlist" : "Watch this destination") + '">' + STAR + '</button></td>' +
     '<td class="c-dest"><span class="d-city">' + esc(r.city) + '</span><span class="d-sub"><span class="mono">' + r.origin + ' → ' + esc(r.dest) + '</span><span class="d-country"> · ' + esc(r.country) + '</span><span class="show-m d-dates">' + dates + '</span></span></td>' +
-    '<td class="c-price num">' + money(r.price, cur) + verifyBadge(r) + '</td>' +
+    '<td class="c-price num">' + money(totalOf(r), cur) + bagMark(r, cur) + verifyBadge(r) + '</td>' +
     '<td class="c-usual num hide-m">' + (r.typical ? money(r.typical, cur) + basisMark(r) : '–') + '</td>' +
     '<td class="c-off num"><span class="offpill ' + t.cls + '" title="' + esc(t.label) + '">' + (r.pct > 0 ? '−' + r.pct + '%' : '–') + '</span></td>' +
     '<td class="c-dates hide-m">' + dates + '<small>' + nights(r.depart, r.ret) + ' nights</small></td>' +
@@ -661,7 +744,7 @@ function feed(){
   });
   var by = {
     savings:function(a,b){ return b.pct - a.pct || a.price - b.price; },
-    price:function(a,b){ return a.price - b.price; },
+    price:function(a,b){ return totalOf(a) - totalOf(b); },
     newest:function(a,b){ return Date.parse(b.found) - Date.parse(a.found); },
     soonest:function(a,b){ return a.depart < b.depart ? -1 : a.depart > b.depart ? 1 : a.price - b.price; },
     city:function(a,b){ return a.city.localeCompare(b.city) || a.price - b.price; }
@@ -693,6 +776,7 @@ function renderDeals(){
     return '<button type="button" class="seg' + (on ? " on" : "") + '" data-viewmode="' + v[0] + '" aria-pressed="' + on + '">' + v[1] + '</button>';
   }).join("");
   $("#f-nonstop").checked = !!f.nonstop;
+  $("#f-bags").value = f.bags || "none";
   $("#f-sort").value = f.sort;
   if (!META) return;
   renderBoard();
@@ -767,6 +851,13 @@ function renderCurated(){
       '<a class="post-title" target="_blank" rel="noopener" href="' + esc(i.link) + '">' + esc(i.title) + '</a><span class="d-sub show-m">' + esc(i.source) + '</span></td>' +
       '<td class="c-sub hide-m">' + esc(i.source) + '</td><td class="c-sub">' + ago(i.published) + '</td></tr>';
   }).join("") + '</tbody></table>';
+}
+function loadExtras(){
+  // nearby-date prices and your bag cost assumptions; both are optional
+  return Promise.all([
+    fetch("calendars.json", {cache:"no-store"}).then(function(r){ return r.ok ? r.json() : null; }).catch(function(){ return null; }),
+    fetch("bags.json", {cache:"no-store"}).then(function(r){ return r.ok ? r.json() : null; }).catch(function(){ return null; })
+  ]).then(function(v){ CALS = v[0]; BAGS = v[1]; renderView(); });
 }
 function loadFeeds(){
   return fetch("feeds.json", {cache:"no-store"})
@@ -874,10 +965,15 @@ function openRoute(id){
         '<div><dt class="label">Dates</dt><dd>' + shortDate(r.depart) + ' to ' + shortDate(r.ret) + '</dd></div>' +
         '<div><dt class="label">Stops</dt><dd>' + stopsLabel(r.stops) + '</dd></div>' +
         '<div><dt class="label">Cabin</dt><dd>Economy</dd></div>' +
+        (bagCost(r) ? '<div><dt class="label">Bags (your figure)</dt><dd>' + money(bagCost(r), cur) +
+          ' <span class="d-sub">total ' + money(totalOf(r), cur) + '</span></dd></div>' : '') +
+        (r.airline_name ? '<div><dt class="label">Airline</dt><dd>' + esc(r.airline_name) +
+          (r.from_ap && r.to_ap ? ' <span class="d-sub">' + esc(r.from_ap) + ' to ' + esc(r.to_ap) + '</span>' : '') + '</dd></div>' : '') +
         '<div><dt class="label">Found on</dt><dd>' + esc(r.gate || "Aviasales") + '</dd></div>' +
         '<div><dt class="label">Found</dt><dd>' + ago(r.found) + '</dd></div>' +
         '<div><dt class="label">Lowest we have seen</dt><dd>' + money(r.low90, cur) + '</dd></div>' + verifyFact(r, cur) +
       '</dl>' +
+      nearbyPanel(r, cur) + lengthPanel(r, cur) +
       '<div><div class="label" style="margin-bottom:8px">Cheapest dates found</div><div class="trips">' + r.options.map(function(o){
         return '<div class="trip"><span class="opt-price">' + money(o.price, cur) + '</span><span class="d">' + longDate(o.depart) + ' to ' + longDate(o.ret) +
           '<small>' + nights(o.depart, o.ret) + ' nights · ' + stopsLabel(o.stops) + '</small></span>' + links(r, o) + '</div>';
@@ -1002,7 +1098,7 @@ document.addEventListener("keydown", function(e){
     else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
   }
 });
-["type","region","sort"].forEach(function(k){
+["type","region","sort","bags"].forEach(function(k){
   $("#f-" + k).addEventListener("change", function(e){ state.filters[k] = e.target.value; if (k === "sort") state.filters.rev = false; save(); renderDeals(); });
 });
 $("#c-err").addEventListener("change", function(e){ cErr = e.target.checked; renderCurated(); });
@@ -1045,13 +1141,14 @@ function useData(d){
   REGIONS = REGION_ORDER.filter(function(r){ return present[r]; });
   $("#f-region").innerHTML = '<option value="all">All regions</option>' + REGIONS.map(function(r){ return '<option value="' + esc(r) + '">' + esc(r) + '</option>'; }).join("");
   if (state.filters.region !== "all" && !present[state.filters.region]) state.filters.region = "all";
-  ["type","region","sort"].forEach(function(k){ $("#f-" + k).value = state.filters[k]; });
+  ["type","region","sort","bags"].forEach(function(k){ $("#f-" + k).value = state.filters[k]; });
   renderView();
 }
 function loadData(){
   return fetch("deals.json", {cache:"no-store"})
     .then(function(r){ if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
     .then(useData)
+    .then(loadExtras)
     .then(loadFeeds)
     .catch(function(err){
       if (META) return;

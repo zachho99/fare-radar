@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ["index.html", "manifest.json", "sw.js", "icons/**", "fetch_deals.py", "fetch_feeds.py", "verify_deals.py", "notify.py", "config.json", ".github/workflows/fare-check.yml"]
+    paths: ["index.html", "bags.json", "manifest.json", "sw.js", "icons/**", "fetch_deals.py", "fetch_feeds.py", "verify_deals.py", "notify.py", "config.json", ".github/workflows/fare-check.yml"]
 
 permissions:
   contents: write
@@ -46,6 +46,12 @@ jobs:
           SERPAPI_KEY: ${{ secrets.SERPAPI_KEY }}
         run: python3 verify_deals.py
 
+      - name: Price the days around each deal
+        continue-on-error: true
+        env:
+          SERPAPI_KEY: ${{ secrets.SERPAPI_KEY }}
+        run: python3 verify_deals.py --calendar
+
       - name: Email new deals
         env:
           GMAIL_USER: ${{ secrets.GMAIL_USER }}
@@ -58,7 +64,7 @@ jobs:
         run: |
           git config user.name "fare-radar-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add deals.json feeds.json data/
+          git add deals.json feeds.json calendars.json data/
           if git diff --cached --quiet; then echo "No changes"; exit 0; fi
           git commit -m "Update fares $(date -u +%Y-%m-%dT%H:%MZ)"
           git pull --rebase origin main
@@ -77,7 +83,8 @@ jobs:
             cat index.html
             printf '\n</body>\n</html>\n'
           } > _site/index.html
-          cp deals.json feeds.json manifest.json sw.js _site/
+          cp deals.json feeds.json bags.json manifest.json sw.js _site/
+          cp calendars.json _site/ 2>/dev/null || echo '{}' > _site/calendars.json
           cp -r icons _site/
 
       - uses: actions/configure-pages@v5

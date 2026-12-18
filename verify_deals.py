@@ -18,7 +18,8 @@ then judges those routes against Google's own typical price range rather than a 
 cached fares, which is what stops thin routes producing fake deals.
 
 Needs the SERPAPI_KEY environment variable (a GitHub repository secret).
-Run with --route YVR-TYO to check one route right now.
+Run with --calendar to price the days either side of each top deal's dates, which is what
+the page's nearby-dates panel shows. Run with --route YVR-TYO to check one route right now.
 """
 import datetime as dt
 import json
@@ -50,6 +51,14 @@ SCAN_EVERY_DAYS = 7
 SCAN_RESERVE = 40     # searches of the month cap held back for checking real deals
 SCAN_OUT_DAYS = 56    # how far ahead the sample trip departs
 SCAN_NIGHTS = 14      # how long the sample trip lasts
+
+# --calendar prices the days around a deal's own dates, holding the trip length fixed, so the
+# page can answer "what would leaving a day or two either side cost". One search covers a whole
+# range of departure dates, so this is cheap per route but still rationed.
+CAL_PER_RUN = 2
+CAL_MONTH_CAP = 60    # searches a month allowed for calendars
+CAL_DAYS = 7          # reuse a calendar for this long
+CAL_SPAN = 7          # days either side of the deal's departure date
 
 
 def ssl_context():
@@ -269,26 +278,93 @@ def run_scan(key, now, month):
 
 
 
-def probe_calendar(key):
-    """One call to the Google Flights calendar engine, dumping its shape so a parser can be
-    written against what it really returns. Costs one search. Remove once the shape is known."""
-    if not key:
-        print("SERPAPI_KEY is not set.")
-        return 0
-    now = dt.datetime.now(dt.timezone.utc)
-    start = (now + dt.timedelta(days=30)).date()
-    end = start + dt.timedelta(days=20)
+
+def calendar(origin, dest, depart, ret, key, airports, now):
+    """Prices for each departure date around `depart`, at the same trip length."""
+    nights = (dt.date.fromisoformat(ret) - dt.date.fromisoformat(depart)).days
+    first = max(dt.date.fromisoformat(depart) - dt.timedelta(days=CAL_SPAN),
+                (now + dt.timedelta(days=1)).date())
+    last = dt.date.fromisoformat(depart) + dt.timedelta(days=CAL_SPAN)
+    arrival = ",".join(airports.get(dest, [dest]))
     q = urllib.parse.urlencode({
-        "engine": "google_flights_calendar", "departure_id": "YVR", "arrival_id": "NRT",
-        "date_range_start": start.isoformat(), "date_range_end": end.isoformat(),
-        "outbound_date": start.isoformat(),
-        "return_date": (start + dt.timedelta(days=7)).isoformat(),
-        "type": 1, "currency": "USD", "hl": "en", "adults": 1, "api_key": key})
+        "engine": "google_flights_calendar", "departure_id": origin, "arrival_id": arrival,
+        "date_range_start": first.isoformat(), "date_range_end": last.isoformat(),
+        "outbound_date": depart, "return_date": ret, "type": 1,
+        "currency": "USD", "hl": "en", "adults": 1, "api_key": key})
     d = get_json(f"{SERP}?{q}")
-    print("TOP-LEVEL KEYS:", sorted(d.keys()))
-    for k in ("error", "search_metadata", "search_parameters"):
-        d.pop(k, None)
-    print(json.dumps(d, indent=1)[:3500])
+    rows = []
+    for x in d.get("prices") or []:
+        if x.get("price") and x.get("outbound_date"):
+            rows.append({"d": x["outbound_date"], "r": x.get("return_date") or "",
+                         "p": x["price"], "low": bool(x.get("low_price"))})
+    rows.sort(key=lambda r: r["d"])
+    return {"origin": origin, "dest": dest, "nights": nights, "depart": depart, "ret": ret,
+            "checked_at": now.isoformat(timespec="seconds"), "prices": rows}
+
+
+def run_calendars(key, now, month):
+    """Fetch a nearby-dates calendar for the best deals that do not have a fresh one."""
+    out_path = os.path.join(ROOT, "calendars.json")
+    doc = load(out_path, {})
+    cals = doc.get("routes", {}) if isinstance(doc, dict) else {}
+
+    deals = [r for r in load(os.path.join(ROOT, "deals.json"), {}).get("routes", []) if r.get("deal")]
+    deals.sort(key=lambda r: -(r.get("pct") or 0))
+    # forget calendars for routes that are no longer a deal, so the file cannot grow forever
+    live = {f"{r['origin']}-{r['dest']}" for r in deals}
+    cals = {k: v for k, v in cals.items() if k in live}
+
+    if not key:
+        save(out_path, {"generated_at": now.isoformat(timespec="seconds"), "routes": cals,
+                        "note": "SERPAPI_KEY is not set, so no nearby-date prices were fetched."})
+        print("SERPAPI_KEY is not set, so no date calendars were fetched.")
+        return 0
+
+    usage_path = os.path.join(DATA, "serpapi_usage.json")
+    usage = load(usage_path, {})
+    used = usage.get(month, 0)
+    spent = load(os.path.join(DATA, "calendar_usage.json"), {}).get(month, 0)
+    stale = (now - dt.timedelta(days=CAL_DAYS)).isoformat(timespec="seconds")
+
+    done, msg = 0, ""
+    airports = airport_map()
+    for r in deals:
+        k = f"{r['origin']}-{r['dest']}"
+        cur = cals.get(k)
+        if cur and cur.get("checked_at", "") >= stale and cur.get("depart") == r["depart"]:
+            continue
+        if done >= CAL_PER_RUN:
+            break
+        if spent >= CAL_MONTH_CAP or used >= MONTH_CAP:
+            msg = f"Calendar budget for {month} is used up ({spent} of {CAL_MONTH_CAP})."
+            print(msg)
+            break
+        try:
+            cals[k] = calendar(r["origin"], r["dest"], r["depart"], r["ret"], key, airports, now)
+        except Exception as e:
+            msg = f"{k}: {e}"
+            print("Calendar failed:", msg)
+            break
+        used += 1
+        spent += 1
+        done += 1
+        rows = cals[k]["prices"]
+        cheap = min(rows, key=lambda x: x["p"]) if rows else None
+        print(f"  {k}: {len(rows)} dates at {cals[k]['nights']} nights"
+              + (f", cheapest ${cheap['p']} on {cheap['d']}" if cheap else ""))
+        time.sleep(1)
+
+    usage[month] = used
+    save(usage_path, usage)
+    save(os.path.join(DATA, "calendar_usage.json"), {month: spent})
+    save(out_path, {"generated_at": now.isoformat(timespec="seconds"), "routes": cals,
+                    "span_days": CAL_SPAN, "note": msg})
+    write_status({"calendars": {"checked_at": now.isoformat(timespec="seconds"), "ok": not msg,
+                                "message": msg or f"{done} calendar(s) fetched.",
+                                "fetched_this_run": done, "used_this_month": spent,
+                                "routes_covered": len(cals)}})
+    print(f"{done} fetched, {len(cals)} routes have nearby-date prices "
+          f"({spent} of {CAL_MONTH_CAP} calendar searches used in {month})")
     return 0
 
 
@@ -311,8 +387,8 @@ def apply(results, *files):
 def main():
     now = dt.datetime.now(dt.timezone.utc)
     month = now.strftime("%Y-%m")
-    if "--probe-calendar" in sys.argv:
-        return probe_calendar(os.environ.get("SERPAPI_KEY", "").strip())
+    if "--calendar" in sys.argv:
+        return run_calendars(os.environ.get("SERPAPI_KEY", "").strip(), now, month)
     if "--scan" in sys.argv:
         return run_scan(os.environ.get("SERPAPI_KEY", "").strip(), now, month)
 
