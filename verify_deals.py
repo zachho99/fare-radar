@@ -268,6 +268,30 @@ def run_scan(key, now, month):
     return 0
 
 
+
+def probe_calendar(key):
+    """One call to the Google Flights calendar engine, dumping its shape so a parser can be
+    written against what it really returns. Costs one search. Remove once the shape is known."""
+    if not key:
+        print("SERPAPI_KEY is not set.")
+        return 0
+    now = dt.datetime.now(dt.timezone.utc)
+    start = (now + dt.timedelta(days=30)).date()
+    end = start + dt.timedelta(days=20)
+    q = urllib.parse.urlencode({
+        "engine": "google_flights_calendar", "departure_id": "YVR", "arrival_id": "NRT",
+        "date_range_start": start.isoformat(), "date_range_end": end.isoformat(),
+        "outbound_date": start.isoformat(),
+        "return_date": (start + dt.timedelta(days=7)).isoformat(),
+        "type": 1, "currency": "USD", "hl": "en", "adults": 1, "api_key": key})
+    d = get_json(f"{SERP}?{q}")
+    print("TOP-LEVEL KEYS:", sorted(d.keys()))
+    for k in ("error", "search_metadata", "search_parameters"):
+        d.pop(k, None)
+    print(json.dumps(d, indent=1)[:3500])
+    return 0
+
+
 def apply(results, *files):
     """Attach verification results to matching routes in deals.json / new_deals.json."""
     for path, key in files:
@@ -287,6 +311,8 @@ def apply(results, *files):
 def main():
     now = dt.datetime.now(dt.timezone.utc)
     month = now.strftime("%Y-%m")
+    if "--probe-calendar" in sys.argv:
+        return probe_calendar(os.environ.get("SERPAPI_KEY", "").strip())
     if "--scan" in sys.argv:
         return run_scan(os.environ.get("SERPAPI_KEY", "").strip(), now, month)
 
