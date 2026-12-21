@@ -1,12 +1,98 @@
 {
-  "note": "Bag costs are YOUR assumptions, not quotes. They exist so you can compare fares on what you will actually pay. No free flight data source publishes real baggage fees per fare, so nothing here is fetched: edit the numbers to match what you really get charged.",
+  "note": "Bag cost estimates for comparing fares on what you would actually pay. These are researched figures, not quotes. Three things make any single number approximate: fees differ by fare brand (Air Canada Basic vs Flex), by route group (WestJet charges nothing for the first bag to Asia and CA$45+ within Canada), and by when you pay (prepaid online is cheaper than the airport). Canadian and US carriers all raised fees during 2026, some twice. Edit any number to match what you really get charged.",
   "currency": "USD",
+  "checked_on": "2026-12-20",
+  "fx_used": { "note": "Native-currency figures were converted at the same rates the site uses.", "CAD_per_USD": 1.39, "PHP_per_USD": 58.5 },
+  "caveat_airline_field": "The airline on a deal is the cheapest fare's FIRST marketing carrier, not the whole itinerary. Many long-haul rows are partner chains, so you will see WestJet on Vancouver to Yerevan and American on Vancouver to Cape Town. On those, the bag rules that actually apply are usually the long-haul operator's, not the code shown. Treat a per-airline figure as a guide on routes the airline really flies itself.",
+  "unknown": "A null means the fee was not confirmed from a credible source. The app shows those fares with a '?' marker and adds nothing, rather than implying the bag is free.",
   "assumed": {
     "carry_on": 0,
-    "checked_1": 75,
-    "checked_2": 175
+    "checked_1": 60,
+    "checked_2": 140,
+    "basis": "Fallback for airlines not listed below. Rough mainstream economy long-haul figure, between Air Canada Basic (US$65) and United international Basic (US$85). Carry-on assumed free, which holds for every airline here except the ultra-low-cost ones."
   },
   "airlines": {
-    "_comment": "Per-airline overrides. Key by IATA code as shown on the deal, for example WS, 5J, AC, PR, Z2, ZG. Any key you add wins over assumed. Example: \"5J\": { \"carry_on\": 0, \"checked_1\": 25, \"checked_2\": 55 }"
+    "_comment": "Keyed by IATA code as shown on the deal. Any key here wins over assumed. carry_on / checked_1 / checked_2 are USD and cumulative: checked_2 is the total for two bags, not the price of the second one.",
+
+    "AC": {
+      "carry_on": 0,
+      "checked_1": 65,
+      "checked_2": 151,
+      "basis": "Economy Basic, Canada/US to Asia and the South Pacific. CA$90 first bag, CA$120 second, for tickets bought on or after 14 May 2026. Standard and Flex include the first bag free, so this overstates those by CA$90.",
+      "source": "aircanada.com baggage fee changes notice",
+      "confidence": "high, though one Air Canada regional page still shows CA$45/CA$60"
+    },
+    "WS": {
+      "carry_on": 0,
+      "checked_1": 35,
+      "checked_2": 82,
+      "basis": "Econo, prepaid, within Canada and Canada to the US. CA$45-53 first bag and CA$60-71 second, midpoints taken. Paying at the airport is roughly CA$25 more per bag. Flights to and from Asia include the first bag free, so this overstates those. UltraBasic fares do not include a carry-on; Econo does.",
+      "source": "WestJet fee increase of 23 Apr 2026, as reported by CBC and Daily Hive",
+      "confidence": "medium, outlets quote different ranges for different payment channels"
+    },
+    "UA": {
+      "carry_on": 0,
+      "checked_1": 85,
+      "checked_2": 185,
+      "basis": "Basic Economy, international. United added US$10 per bag for tickets bought on or after 3 Apr 2026. Transborder Canada to US routes are cheaper than this, and Australia and New Zealand include the first bag even on Basic.",
+      "source": "United fee increase of 3 Apr 2026; NerdWallet fee guide",
+      "confidence": "medium, sources disagree between US$75 and US$85 for the first bag"
+    },
+    "AA": {
+      "carry_on": 0,
+      "checked_1": null,
+      "checked_2": null,
+      "basis": "Not confirmed for long-haul, which is every American route in this feed. American's own 9 Apr 2026 notice covers only domestic, US/Canada and short-haul international: US$50 first bag and US$60 second, or US$45 and US$55 prepaid online, with domestic Basic Economy at US$55 and US$65 from 18 May 2026. If you see American on a transborder route, use those.",
+      "source": "news.aa.com press release, 9 Apr 2026",
+      "confidence": "short-haul high, long-haul unknown"
+    },
+    "F8": {
+      "carry_on": null,
+      "checked_1": 50,
+      "checked_2": 115,
+      "basis": "Bought online at booking. Flair sells carry-on as a paid add-on per segment rather than including it, but a June 2026 report says it dropped carry-on fees, and that could not be confirmed, so carry-on is left unknown. Checked figures are the overlap of two guides quoting CA$44-89 and CA$69-119. Airport prices are much higher. The 10 kg small checked bag was withdrawn on 15 Sep 2026.",
+      "source": "Frugal Flyer and Lugless fee guides; PaxNews report of 10 Jun 2026",
+      "confidence": "low, ultra-low-cost pricing moves constantly"
+    },
+    "5J": {
+      "carry_on": 0,
+      "checked_1": 27,
+      "checked_2": 56,
+      "basis": "Prepaid 20 kg allowance, blended across Philippine domestic (around PHP 1,200-1,500) and short-haul international (around PHP 1,800). Cebu Pacific sells weight, not pieces: one 20 kg allowance covers one bag, so two bags means buying twice. Airport rates are far higher. Hand carry rose to 10 kg free on 15 Sep 2026.",
+      "source": "Cebu Pacific hand-carry announcement; Philippine travel-site rate tables",
+      "confidence": "medium, no official rate sheet was reachable and third-party tables disagree"
+    },
+    "Z2": {
+      "carry_on": 0,
+      "checked_1": 26,
+      "checked_2": 51,
+      "basis": "Prepaid 20 kg allowance on Philippine domestic routes. AirAsia sells 20 kg to 60 kg of allowance rather than pieces, so two bags means buying more weight, and several bags can share one allowance. Airport excess is much dearer. 7 kg cabin bag included.",
+      "source": "AirAsia Philippines newsroom on allowances; FlyPilipinas rate table",
+      "confidence": "low, the price comes from an affiliate site, not AirAsia"
+    },
+    "PR": {
+      "carry_on": 0,
+      "checked_1": null,
+      "checked_2": null,
+      "basis": "Genuinely fare-dependent and sources contradict each other. Economy Supersaver, which is what a cheapest-fare feed usually surfaces, includes no checked bag on several Asian and Pacific routes, while US, Canada and Guam economy carries two 23 kg pieces. Saver, Value and Flex sit between and are reported as anything from 10 kg to two 23 kg pieces.",
+      "source": "philippineairlines.com baggage rules; several conflicting third-party guides",
+      "confidence": "unknown, do not guess this one"
+    },
+    "CA": {
+      "carry_on": 0,
+      "checked_1": 0,
+      "checked_2": null,
+      "basis": "Economy on Americas-to-Asia piece-concept routes gets at least one free 23 kg piece under Air China's table effective 10 Jul 2026, and possibly two depending on city pair and fare brand. Economy Standard on some routes includes none. Mainland China domestic flights use a 20 kg weight allowance instead. The second-piece charge could not be confirmed.",
+      "source": "Air China free-baggage table (Amadeus-hosted), 10 Jul 2026",
+      "confidence": "first bag medium-high, second bag unknown"
+    },
+    "CZ": {
+      "carry_on": 0,
+      "checked_1": 0,
+      "checked_2": null,
+      "basis": "Economy Standard on routes touching North America is reported as one free 23 kg piece, with Flex and Full Flex getting two. Economy Light includes none. China Southern's own documents confirm only the domestic figure, a 20 kg total for economy. The second-piece charge could not be confirmed.",
+      "source": "csair.com baggage rules; Send My Bag and CabinZero guides",
+      "confidence": "first bag medium, second bag unknown"
+    }
   }
 }

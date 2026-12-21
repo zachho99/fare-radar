@@ -370,7 +370,7 @@ table.deals{width:100%;border-collapse:collapse;font-size:14px}
       <label class="field grow"><span class="label">Search</span><input id="f-q" type="search" placeholder="City, country or airport code" autocomplete="off"></label>
       <div class="field"><span class="label">Stops</span><label class="check" for="f-nonstop"><input type="checkbox" id="f-nonstop"> Nonstop only</label></div>
       <label class="field"><span class="label">Bags</span>
-        <select id="f-bags" title="Adds your assumed bag cost to every fare. Set the amounts in bags.json.">
+        <select id="f-bags" title="Adds an estimated bag cost to every fare, so you compare what you would really pay. Per-airline figures live in bags.json: they are researched estimates, not quotes, and some airlines are marked unconfirmed.">
           <option value="none">Fare only</option>
           <option value="carry">Plus carry-on</option>
           <option value="c1">Plus 1 checked</option>
@@ -592,19 +592,39 @@ function card(r){
 function emptyBox(title, text){ return '<div class="empty"><b>' + title + '</b>' + text + '</div>'; }
 
 var BAG_KEY = {none:"", carry:"carry_on", c1:"checked_1", c2:"checked_2"};
-function bagCost(r){
+var BAG_LABEL = {carry:"a carry-on", c1:"one checked bag", c2:"two checked bags"};
+function cap(s){ return s.charAt(0).toUpperCase() + s.slice(1); }
+/* A number is a fee, 0 means the fare includes it, null means nobody could confirm it. */
+function bagInfo(r){
   var k = BAG_KEY[state.filters.bags || "none"];
-  if (!k || !BAGS) return 0;
-  var over = (BAGS.airlines || {})[r.airline] || {}, base = BAGS.assumed || {};
-  var v = (k in over) ? over[k] : base[k];
-  return typeof v === "number" ? v : 0;
+  if (!k || !BAGS) return {on:false, cost:0, known:true};
+  var over = (BAGS.airlines || {})[r.airline] || {}, base = BAGS.assumed || {},
+      own = (k in over), v = own ? over[k] : base[k],
+      why = (own ? over.basis : base.basis) || "";
+  if (v === null) return {on:true, cost:0, known:false, own:own, why:why};
+  return {on:true, cost:(typeof v === "number" ? v : 0), known:true, own:own, why:why};
 }
+function bagCost(r){ var b = bagInfo(r); return b.known ? b.cost : 0; }
 function totalOf(r){ return r.price + bagCost(r); }
 function bagMark(r, cur){
-  var c = bagCost(r); if (!c) return "";
-  return '<span class="gmark" title="' + esc(money(r.price, cur) + " fare plus " + money(c, cur) +
-    " assumed for bags" + (r.airline_name ? " on " + r.airline_name : "") +
-    ". These are your own figures, from bags.json, not a quote.") + '">est</span>';
+  var b = bagInfo(r); if (!b.on) return "";
+  var who = r.airline_name ? " on " + r.airline_name : "",
+      what = BAG_LABEL[state.filters.bags] || "bags",
+      tail = b.why ? " " + b.why : "";
+  if (!b.known) return '<span class="gmark" title="' + esc("The cost of " + what + who +
+    " is not confirmed, so nothing was added to this fare and it may sort too cheap." + tail) + '">?</span>';
+  if (!b.cost) return '<span class="gmark" title="' + esc(b.own ? cap(what) + " is included in the fare" + who + ", so nothing was added." + tail
+    : cap(what) + " is assumed free" + who + ", with no figure checked for that airline, so nothing was added." + tail) + '">' + (b.own ? "incl" : "free?") + '</span>';
+  return '<span class="gmark" title="' + esc(money(r.price, cur) + " fare plus " + money(b.cost, cur) +
+    " estimated for " + what + who + ". An estimate from bags.json, not a quote." + tail) + '">est</span>';
+}
+function bagFact(r, cur){
+  var b = bagInfo(r); if (!b.on) return "";
+  var what = BAG_LABEL[state.filters.bags] || "bags";
+  var val = !b.known ? 'not confirmed <span class="d-sub">nothing added</span>'
+          : !b.cost ? (b.own ? 'included in the fare' : 'assumed free, not checked') + ' <span class="d-sub">nothing added</span>'
+          : money(b.cost, cur) + ' <span class="d-sub">' + (b.own ? '' : 'assumed, ') + 'total ' + money(totalOf(r), cur) + '</span>';
+  return '<div><dt class="label">' + esc(cap(what)) + '</dt><dd>' + val + '</dd></div>';
 }
 function diffCell(diff, cur, label){
   if (label) return '<td class="num">' + label + '</td>';
@@ -965,8 +985,7 @@ function openRoute(id){
         '<div><dt class="label">Dates</dt><dd>' + shortDate(r.depart) + ' to ' + shortDate(r.ret) + '</dd></div>' +
         '<div><dt class="label">Stops</dt><dd>' + stopsLabel(r.stops) + '</dd></div>' +
         '<div><dt class="label">Cabin</dt><dd>Economy</dd></div>' +
-        (bagCost(r) ? '<div><dt class="label">Bags (your figure)</dt><dd>' + money(bagCost(r), cur) +
-          ' <span class="d-sub">total ' + money(totalOf(r), cur) + '</span></dd></div>' : '') +
+        bagFact(r, cur) +
         (r.airline_name ? '<div><dt class="label">Airline</dt><dd>' + esc(r.airline_name) +
           (r.from_ap && r.to_ap ? ' <span class="d-sub">' + esc(r.from_ap) + ' to ' + esc(r.to_ap) + '</span>' : '') + '</dd></div>' : '') +
         '<div><dt class="label">Found on</dt><dd>' + esc(r.gate || "Aviasales") + '</dd></div>' +

@@ -107,15 +107,36 @@ cache only holds dates other travellers searched, around 2,000 fares over roughl
 ## Bag costs
 
 `get_latest_prices` carries no baggage information, and Google's structured bag prices need a
-separate paid search for every single itinerary, so **no bag figure here is fetched from anywhere.**
-The Bags filter adds your own assumed cost from `bags.json` to every fare and sorts on the total,
-which is for comparing fares against each other rather than for knowing a real final price. Totals
-built this way are marked `est` and name the airline, so you can check it.
+separate paid search for every single itinerary, so **no bag figure here is fetched at run time.**
+The Bags filter adds a stored estimate from `bags.json` to every fare and sorts on the total, which
+is for comparing fares against each other rather than for knowing a real final price.
 
-To make it accurate, edit `bags.json`. `assumed` applies to every airline, and anything under
-`airlines`, keyed by the IATA code shown on the deal, overrides it. The codes you will actually
-see from YVR and MNL are mostly WS (WestJet), 5J (Cebu Pacific), AC (Air Canada), UA, PR
-(Philippine Airlines), Z2 (Philippines AirAsia) and ZG (ZIPAIR).
+`bags.json` holds researched figures for the ten airlines that cover most of the feed, each with the
+`basis` it was taken from, its `source` and a `confidence`. Everything else falls back to `assumed`.
+Values are USD and cumulative, so `checked_2` is the total for two bags. Each entry is one of three
+things, and the app shows them differently:
+
+| In `bags.json` | Marked | Means |
+| --- | --- | --- |
+| a number | `est` | that fee is added to the fare |
+| `0` with its own entry | `incl` | the fare includes it, nothing added |
+| `0` from `assumed` | `free?` | assumed free, never checked for that airline |
+| `null` | `?` | nobody could confirm it, nothing added, so the row may sort too cheap |
+
+Three things keep any single number approximate, and they are why several entries are `null`:
+
+- **Fare brand.** Air Canada Basic pays CA$90 for the first bag; Standard and Flex pay nothing.
+- **Route group.** WestJet Econo includes the first bag to Asia and charges CA$45+ within Canada.
+- **When you pay.** Prepaid online runs well below the airport counter everywhere.
+
+There is a fourth, and it is the big one: **the airline on a deal is the cheapest fare's first
+marketing carrier, not the whole itinerary.** That is why WestJet shows on Vancouver to Yerevan and
+American on Vancouver to Cape Town. On a partner chain the bag rules that apply are usually the
+long-haul operator's, so a per-airline figure is only a real guide on routes the airline flies
+itself. Airline sites are blocked at the container's proxy, so the figures came from search results
+reading those pages, cross-checked between outlets, and every Canadian and US carrier raised fees
+during 2026, some twice. Re-check anything before you book on it, and edit the file when you find
+the real number.
 
 The airline comes from `prices_for_dates`, a second bulk call per home airport that
 `get_latest_prices` cannot give, which also supplies the real airports (NRT rather than TYO) and a
