@@ -1,0 +1,27 @@
+name: Probe calendar arrival_id
+on: { workflow_dispatch: }
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          SERPAPI_KEY: ${{ secrets.SERPAPI_KEY }}
+        run: |
+          python3 - <<'PY'
+          import os, json, urllib.parse, urllib.request
+          key = os.environ["SERPAPI_KEY"]
+          def probe(arrival):
+              q = urllib.parse.urlencode({
+                  "engine": "google_flights_calendar", "departure_id": "YVR", "arrival_id": arrival,
+                  "date_range_start": "2027-01-12", "date_range_end": "2027-01-26",
+                  "outbound_date": "2027-01-19", "return_date": "2027-01-26", "type": 1,
+                  "currency": "USD", "hl": "en", "adults": 1, "api_key": key})
+              with urllib.request.urlopen("https://serpapi.com/search.json?" + q, timeout=60) as r:
+                  d = json.load(r)
+              rows = d.get("prices") or []
+              print(f"arrival_id={arrival!r}: {len(rows)} dates"
+                    + (f", first {rows[0]}" if rows else "")
+                    + (f" | error={d.get('error')}" if d.get("error") else ""))
+          probe("NRT")
+          PY
