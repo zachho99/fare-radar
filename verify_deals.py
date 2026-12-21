@@ -302,16 +302,53 @@ def calendar(origin, dest, depart, ret, key, airports, now):
             "checked_at": now.isoformat(timespec="seconds"), "prices": rows}
 
 
+def watched(r, watch):
+    """A route on the watchlist, whether or not its price is under the limit set there.
+
+    Deliberately looser than fetch_deals' watch_hit, which also requires the fare to beat max_usd.
+    The point of a watchlist calendar is to see nearby dates for somewhere you care about even on
+    the days it is not cheap, which is exactly when watch_hit is false.
+    """
+    return any(w.get("dest") == r["dest"] and w.get("origin", "any") in ("any", r["origin"])
+               for w in watch)
+
+
+def still_good(cur, r):
+    """True when a stored calendar need not be bought again for this fare.
+
+    The grid is built at one trip length around one departure date, so it stops answering if the
+    cheapest fare moves to a different trip length or out of the dates it covers. Comparing against
+    the grid's real first and last date matters because `calendar` clips the near end to tomorrow.
+    An empty grid means Google had nothing; buying it again the same week would not change that.
+    """
+    if not cur or cur.get("nights") != r.get("nights"):
+        return False
+    rows = cur.get("prices") or []
+    return True if not rows else rows[0]["d"] <= r["depart"] <= rows[-1]["d"]
+
+
 def run_calendars(key, now, month):
-    """Fetch a nearby-dates calendar for the best deals that do not have a fresh one."""
+    """Fetch a nearby-dates calendar for watchlist routes first, then the best deals."""
     out_path = os.path.join(ROOT, "calendars.json")
     doc = load(out_path, {})
     cals = doc.get("routes", {}) if isinstance(doc, dict) else {}
 
-    deals = [r for r in load(os.path.join(ROOT, "deals.json"), {}).get("routes", []) if r.get("deal")]
-    deals.sort(key=lambda r: -(r.get("pct") or 0))
-    # forget calendars for routes that are no longer a deal, so the file cannot grow forever
-    live = {f"{r['origin']}-{r['dest']}" for r in deals}
+    routes = load(os.path.join(ROOT, "deals.json"), {}).get("routes", [])
+    watch = load(os.path.join(ROOT, "config.json"), {}).get("watch", [])
+    picks = sorted([r for r in routes if watched(r, watch)], key=lambda r: -(r.get("pct") or 0))
+    deals = sorted([r for r in routes if r.get("deal")], key=lambda r: -(r.get("pct") or 0))
+
+    # Watchlist first, then the biggest deals, each route once. CAL_DAYS keeps the watchlist from
+    # starving the deals: once its calendars are fresh they are skipped for a week.
+    queue, seen = [], set()
+    for r in picks + deals:
+        k = (r["origin"], r["dest"])
+        if k not in seen:
+            seen.add(k)
+            queue.append(r)
+
+    # forget calendars for routes that are neither watched nor a deal, so the file cannot grow forever
+    live = {f"{r['origin']}-{r['dest']}" for r in queue}
     cals = {k: v for k, v in cals.items() if k in live}
 
     if not key:
@@ -328,10 +365,10 @@ def run_calendars(key, now, month):
 
     done, msg = 0, ""
     airports = airport_map()
-    for r in deals:
+    for r in queue:
         k = f"{r['origin']}-{r['dest']}"
         cur = cals.get(k)
-        if cur and cur.get("checked_at", "") >= stale and cur.get("depart") == r["depart"]:
+        if cur and cur.get("checked_at", "") >= stale and still_good(cur, r):
             continue
         if done >= CAL_PER_RUN:
             break
@@ -351,7 +388,8 @@ def run_calendars(key, now, month):
         rows = cals[k]["prices"]
         cheap = min(rows, key=lambda x: x["p"]) if rows else None
         print(f"  {k}: {len(rows)} dates at {cals[k]['nights']} nights"
-              + (f", cheapest ${cheap['p']} on {cheap['d']}" if cheap else ""))
+              + (f", cheapest ${cheap['p']} on {cheap['d']}" if cheap else "")
+              + (" [watchlist]" if watched(r, watch) else ""))
         time.sleep(1)
 
     usage[month] = used

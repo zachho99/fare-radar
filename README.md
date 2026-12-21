@@ -95,10 +95,24 @@ Open a deal and the sheet shows two panels.
 can see whether leaving a day or two later is cheaper. This comes from Google Flights through
 `verify_deals.py --calendar`, which uses the `google_flights_calendar` engine. One search prices a
 whole range of departure dates, which makes it cheap per route, but it holds the trip length
-fixed, so a different length needs another search. It is rationed to 2 routes a run, 60 searches a
-month and a result is reused for 7 days, best deals first. Routes without a calendar fall back to
+fixed, so a different length needs another search. It is rationed to 2 routes a run and 60
+searches a month, and a result is reused for 7 days. Routes without a calendar fall back to
 showing whatever other dates the fare cache happens to hold, which is usually not the adjacent
 days.
+
+**Watchlist routes are served first**, then the biggest deals. A watched route qualifies on
+destination alone, deliberately unlike `watch_hit` in `fetch_deals.py`, which also requires the
+fare to beat your `max_usd`. The whole point of a watchlist calendar is to see nearby dates for
+somewhere you care about on the days it is *not* cheap, which is exactly when `watch_hit` is
+false. The 7-day reuse stops this starving the deals: once the watchlist has fresh calendars it is
+skipped for a week. With four watched routes that costs roughly 17 of the 60 monthly searches.
+
+A stored calendar is reused while the cheapest fare's departure date still falls inside the grid
+it covers, not only while that date is unchanged. The grid is built at one trip length around one
+departure, so it stops answering if the fare moves to a different trip length or outside the dates
+it holds, and that is what triggers a refetch. This matters most for watched routes that are not
+deals, where the cheapest date drifts constantly and date equality alone would buy a new calendar
+nearly every run.
 
 **Trip length** is the cheapest cached fare at each number of nights on that route, so you can see
 what a longer or shorter trip costs. This is free, from fares already fetched, and sparse: the
