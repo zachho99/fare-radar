@@ -279,15 +279,27 @@ def run_scan(key, now, month):
 
 
 
-def calendar(origin, dest, depart, ret, key, airports, now):
+def one_airport(code, ap, airports):
+    """One airport code for the calendar engine.
+
+    It takes a single airport: a comma-joined list such as "HND,NRT" is accepted and then returns
+    no dates at all, silently, which is why every multi-airport city used to come back empty.
+    Prefer the airport the fare actually uses, which the deal carries over from prices_for_dates,
+    so the grid prices the same flight the row shows. Fall back to the city's first airport.
+    """
+    if ap and len(ap) == 3 and ap.isalpha():
+        return ap.upper()
+    return (airports.get(code) or [code])[0]
+
+
+def calendar(origin, dest, depart, ret, key, now, dep_id, arr_id):
     """Prices for each departure date around `depart`, at the same trip length."""
     nights = (dt.date.fromisoformat(ret) - dt.date.fromisoformat(depart)).days
     first = max(dt.date.fromisoformat(depart) - dt.timedelta(days=CAL_SPAN),
                 (now + dt.timedelta(days=1)).date())
     last = dt.date.fromisoformat(depart) + dt.timedelta(days=CAL_SPAN)
-    arrival = ",".join(airports.get(dest, [dest]))
     q = urllib.parse.urlencode({
-        "engine": "google_flights_calendar", "departure_id": origin, "arrival_id": arrival,
+        "engine": "google_flights_calendar", "departure_id": dep_id, "arrival_id": arr_id,
         "date_range_start": first.isoformat(), "date_range_end": last.isoformat(),
         "outbound_date": depart, "return_date": ret, "type": 1,
         "currency": "USD", "hl": "en", "adults": 1, "api_key": key})
@@ -299,6 +311,7 @@ def calendar(origin, dest, depart, ret, key, airports, now):
                          "p": x["price"], "low": bool(x.get("low_price"))})
     rows.sort(key=lambda r: r["d"])
     return {"origin": origin, "dest": dest, "nights": nights, "depart": depart, "ret": ret,
+            "from_ap": dep_id, "to_ap": arr_id,
             "checked_at": now.isoformat(timespec="seconds"), "prices": rows}
 
 
@@ -313,17 +326,24 @@ def watched(r, watch):
                for w in watch)
 
 
-def still_good(cur, r):
+def still_good(cur, r, dep_id, arr_id):
     """True when a stored calendar need not be bought again for this fare.
 
-    The grid is built at one trip length around one departure date, so it stops answering if the
-    cheapest fare moves to a different trip length or out of the dates it covers. Comparing against
-    the grid's real first and last date matters because `calendar` clips the near end to tomorrow.
-    An empty grid means Google had nothing; buying it again the same week would not change that.
+    The grid is built at one trip length, around one departure date, for one airport pair, so it
+    stops answering if the cheapest fare moves away from any of those. Comparing against the grid's
+    real first and last date matters because `calendar` clips the near end to tomorrow. An empty
+    grid means Google had nothing, and buying it again the same week would not change that, so it
+    counts as good; the airport check is what lets grids emptied by the old comma-joined arrival_id
+    refetch once instead of sitting empty for a week.
     """
     if not cur or cur.get("nights") != r.get("nights"):
         return False
     rows = cur.get("prices") or []
+    if "to_ap" in cur:
+        if (cur.get("from_ap"), cur.get("to_ap")) != (dep_id, arr_id):
+            return False
+    elif not rows:
+        return False   # written before airports were recorded, and empty: almost certainly the bug
     return True if not rows else rows[0]["d"] <= r["depart"] <= rows[-1]["d"]
 
 
@@ -367,8 +387,10 @@ def run_calendars(key, now, month):
     airports = airport_map()
     for r in queue:
         k = f"{r['origin']}-{r['dest']}"
+        dep_id = one_airport(r["origin"], r.get("from_ap"), airports)
+        arr_id = one_airport(r["dest"], r.get("to_ap"), airports)
         cur = cals.get(k)
-        if cur and cur.get("checked_at", "") >= stale and still_good(cur, r):
+        if cur and cur.get("checked_at", "") >= stale and still_good(cur, r, dep_id, arr_id):
             continue
         if done >= CAL_PER_RUN:
             break
@@ -377,7 +399,7 @@ def run_calendars(key, now, month):
             print(msg)
             break
         try:
-            cals[k] = calendar(r["origin"], r["dest"], r["depart"], r["ret"], key, airports, now)
+            cals[k] = calendar(r["origin"], r["dest"], r["depart"], r["ret"], key, now, dep_id, arr_id)
         except Exception as e:
             msg = f"{k}: {e}"
             print("Calendar failed:", msg)
@@ -387,7 +409,7 @@ def run_calendars(key, now, month):
         done += 1
         rows = cals[k]["prices"]
         cheap = min(rows, key=lambda x: x["p"]) if rows else None
-        print(f"  {k}: {len(rows)} dates at {cals[k]['nights']} nights"
+        print(f"  {k}: {len(rows)} dates at {cals[k]['nights']} nights via {dep_id}-{arr_id}"
               + (f", cheapest ${cheap['p']} on {cheap['d']}" if cheap else "")
               + (" [watchlist]" if watched(r, watch) else ""))
         time.sleep(1)

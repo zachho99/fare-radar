@@ -107,6 +107,14 @@ somewhere you care about on the days it is *not* cheap, which is exactly when `w
 false. The 7-day reuse stops this starving the deals: once the watchlist has fresh calendars it is
 skipped for a week. With four watched routes that costs roughly 17 of the 60 monthly searches.
 
+**The calendar engine takes one airport, not a list.** Passing a comma-joined `arrival_id` such
+as `HND,NRT` is accepted and then returns no dates at all, silently, which had left every
+multi-airport city (Tokyo, Seoul, Toronto, Moscow, Taipei, Bangkok) with an empty grid while
+single-airport cities worked fine. It now sends the airport the fare actually uses, which the deal
+carries over from `prices_for_dates`, so the grid prices the same flight the row shows; failing
+that, the city's first airport. The pair is stored on the calendar, and a change to it forces a
+refetch.
+
 A stored calendar is reused while the cheapest fare's departure date still falls inside the grid
 it covers, not only while that date is unchanged. The grid is built at one trip length around one
 departure, so it stops answering if the fare moves to a different trip length or outside the dates
